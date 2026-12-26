@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { createHeroWeapon3D, createHeroHands3D, setHeroFPGun } from './weapons.js';
+
+export { createHeroHands3D as createFirstPersonHands3D, setHeroFPGun as setFPGun };
 
 // ================= Procedural Textures & Upgraded 3D Models =================
 
@@ -376,80 +379,9 @@ export function buildBiomeFlora(floraGroup, W, H, cfg, ringOf, hash) {
   return { crystalMat, emberMat, prismMat };
 }
 
-// ================= Detailed 3D Handheld Weapons =================
+// ================= Detailed 3D Handheld Weapons (Hero Stylized Foundry) =================
 export function createGun3D(kind) {
-  const g = new THREE.Group();
-  const steel = new THREE.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.78, roughness: 0.24 });
-  const gunMetal = new THREE.MeshStandardMaterial({ color: 0x262b34, metalness: 0.55, roughness: 0.38 });
-  const wood = new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.75 });
-  const gold = new THREE.MeshStandardMaterial({ color: 0xffd60a, metalness: 0.85, roughness: 0.2 });
-
-  if (kind === 'shotgun') {
-    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.09), wood); stock.position.set(-0.08, -0.02, 0); stock.rotation.z = 0.14;
-    const rec = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.11, 0.11), steel); rec.position.set(0.14, 0.02, 0);
-    const pump = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.24, 8), wood); pump.rotation.z = Math.PI / 2; pump.position.set(0.38, -0.01, 0);
-    const b1 = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.58, 10), gunMetal); b1.rotation.z = Math.PI / 2; b1.position.set(0.46, 0.05, -0.036);
-    const b2 = b1.clone(); b2.position.z = 0.036;
-    const sight = new THREE.Mesh(new THREE.SphereGeometry(0.024, 6, 6), gold); sight.position.set(0.74, 0.095, 0);
-    g.add(stock, rec, pump, b1, b2, sight);
-  } else if (kind === 'rifle') {
-    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.085), gunMetal); stock.position.set(-0.08, 0, 0);
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.13, 0.11), gunMetal); body.position.set(0.25, 0.03, 0);
-    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.22, 0.07), steel); mag.position.set(0.28, -0.1, 0); mag.rotation.z = 0.22;
-    const core = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.06, 0.125), new THREE.MeshBasicMaterial({ color: 0x38bdf8 })); core.position.set(0.26, 0.045, 0);
-    const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.2, 8), steel); scope.rotation.z = Math.PI / 2; scope.position.set(0.22, 0.13, 0);
-    const brl = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.36, 10), steel); brl.rotation.z = Math.PI / 2; brl.position.set(0.66, 0.04, 0);
-    const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.07, 8), new THREE.MeshBasicMaterial({ color: 0x38bdf8 })); muzzle.rotation.z = Math.PI / 2; muzzle.position.set(0.84, 0.04, 0);
-    g.add(stock, body, mag, core, scope, brl, muzzle);
-  } else if (kind === 'plasma') {
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.22, 0.19), new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.3 })); body.position.set(0.22, 0.04, 0);
-    const railTop = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.04, 0.05), gold); railTop.position.set(0.45, 0.14, 0);
-    const railBot = railTop.clone(); railBot.position.y = -0.06;
-    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.125, 12, 10), new THREE.MeshBasicMaterial({ color: 0x52ff7a })); orb.position.set(0.62, 0.04, 0);
-    for (let i = 0; i < 3; i++) {
-      const coil = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.025, 6, 14), gold); coil.rotation.y = Math.PI / 2; coil.position.set(0.32 + i * 0.12, 0.04, 0);
-      g.add(coil);
-    }
-    const bell = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.1, 0.16, 12, 1, true), new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7, side: THREE.DoubleSide }));
-    bell.rotation.z = -Math.PI / 2; bell.position.set(0.66, 0.04, 0);
-    g.add(body, railTop, railBot, orb, bell);
-  } else if (kind === 'flamer') {
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.15, 0.12), gunMetal); body.position.set(0.22, 0.03, 0);
-    const tankM = new THREE.MeshStandardMaterial({ color: 0xea580c, metalness: 0.4, roughness: 0.35 });
-    for (const tz of [-0.075, 0.075]) {
-      const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.34, 10), tankM); tank.rotation.z = Math.PI / 2; tank.position.set(0.16, -0.05, tz); g.add(tank);
-    }
-    const noz = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.04, 0.32, 10), gold); noz.rotation.z = Math.PI / 2; noz.position.set(0.62, 0.04, 0);
-    const pilot = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff6b00, toneMapped: false })); pilot.position.set(0.8, 0.04, 0);
-    g.add(body, noz, pilot);
-  } else if (kind === 'cryo') {
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.16, 0.14), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.65, roughness: 0.2 })); body.position.set(0.22, 0.03, 0);
-    const ice = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.34, 10), new THREE.MeshStandardMaterial({ color: 0x67e8f9, emissive: 0x06b6d4, emissiveIntensity: 1.4, roughness: 0.1 })); ice.rotation.z = Math.PI / 2; ice.position.set(0.32, 0.06, 0);
-    const tip = new THREE.Mesh(new THREE.OctahedronGeometry(0.08, 0), new THREE.MeshBasicMaterial({ color: 0xa5f3fc, toneMapped: false })); tip.position.set(0.66, 0.04, 0);
-    g.add(body, ice, tip);
-  } else if (kind === 'railgun') {
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.15), gunMetal); body.position.set(0.12, 0.03, 0);
-    const railM = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.85, roughness: 0.2 });
-    const rT = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.045, 0.08), railM); rT.position.set(0.6, 0.09, 0);
-    const rB = rT.clone(); rB.position.y = -0.02;
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.035, 0.04), new THREE.MeshBasicMaterial({ color: 0xc084fc, toneMapped: false })); beam.position.set(0.58, 0.035, 0);
-    g.add(body, rT, rB, beam);
-  } else if (kind === 'rocket') {
-    const tube = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.24, 0.24), new THREE.MeshStandardMaterial({ color: 0x3f4f32, roughness: 0.72 })); tube.position.set(0.24, 0.06, 0);
-    const tipM = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xb91c1c, emissiveIntensity: 0.5 });
-    for (const [ry, rz] of [[0.11, -0.06], [0.11, 0.06], [0.01, -0.06], [0.01, 0.06]]) {
-      const war = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.12, 8), tipM); war.rotation.z = -Math.PI / 2; war.position.set(0.66, ry, rz); g.add(war);
-    }
-    const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.22, 8), steel); scope.rotation.z = Math.PI / 2; scope.position.set(0.22, 0.22, 0);
-    g.add(tube, scope);
-  } else {
-    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 0.07), gunMetal); grip.position.set(0, -0.05, 0); grip.rotation.z = -0.2;
-    const slide = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.1, 0.085), steel); slide.position.set(0.14, 0.03, 0);
-    const vent = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, 0.095), new THREE.MeshBasicMaterial({ color: 0x38bdf8 })); vent.position.set(0.15, 0.04, 0);
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffd60a })); tip.position.set(0.33, 0.03, 0);
-    g.add(grip, slide, vent, tip);
-  }
-  return g;
+  return createHeroWeapon3D(kind).group;
 }
 
 // ================= Upgraded Stylized Articulated 3D Characters =================
@@ -625,7 +557,13 @@ export function setCharGun(ch, kind) {
   if (!ch || !ch.gunAnchor) return;
   while (ch.gunAnchor.children.length) {
     const c = ch.gunAnchor.children[0]; ch.gunAnchor.remove(c);
-    c.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+    c.traverse(o => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) {
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of mats) { if (m.map && !m.map.userData?.shared) m.map.dispose(); m.dispose(); }
+      }
+    });
   }
   ch.gunAnchor.add(createGun3D(kind));
 }
@@ -1425,104 +1363,6 @@ export function buildHomesteadModels(townGroup, cfg, W, H, won) {
   return { siloBorderMat, siloCoinMesh, siloSign, wrenchMesh, radarMesh, hqGlobeMesh, labHelixMesh, bellPivot, monumentGroup, ringGarage, ringArmory, ringHQ, ringLab, npcGus, npcRex, npcFlora, npcBarnaby, npcSprout, meteor, meteorLight, lanternLights, lampGlow, windmillBlades };
 }
 
-// ================= First-Person 3D Hands & Weapon Viewmodel =================
-export function createFirstPersonHands3D(color) {
-  const root = new THREE.Group();
-  const swayGrp = new THREE.Group();
-  root.add(swayGrp);
-
-  const sleeveMat = new THREE.MeshStandardMaterial({ color, roughness: 0.45, metalness: 0.12 });
-  const gloveMat = new THREE.MeshStandardMaterial({ color: 0x262b34, roughness: 0.72, metalness: 0.15 });
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xf4c7a1, roughness: 0.72 });
-  const cuffMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.6 });
-
-  const makeArm = (isLeft) => {
-    const g = new THREE.Group();
-    const s = isLeft ? -1 : 1;
-    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.082, 0.46, 10), sleeveMat);
-    sleeve.rotation.x = Math.PI / 2; sleeve.position.set(0, -0.02, 0.24);
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.068, 0.055, 10), cuffMat);
-    cuff.rotation.x = Math.PI / 2; cuff.position.set(0, -0.015, 0.02);
-    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.09, 0.12), gloveMat);
-    palm.position.set(0, -0.01, -0.055);
-    const fingers = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.055, 0.075), skinMat);
-    fingers.position.set(-s * 0.02, 0.02, -0.09);
-    const thumb = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.045, 0.07), gloveMat);
-    thumb.position.set(-s * 0.05, 0.032, -0.045);
-    g.add(sleeve, cuff, palm, fingers, thumb);
-    return g;
-  };
-
-  const armR = makeArm(false);
-  armR.position.set(0.055, -0.085, 0.14);
-  armR.rotation.set(0.16, 0.12, -0.06);
-
-  const armL = makeArm(true);
-  armL.position.set(-0.095, -0.095, -0.06);
-  armL.rotation.set(0.24, -0.42, 0.32);
-
-  // Gun mount: createGun3D points +X, so rotation.y = +PI/2 points straight down -Z!
-  const gunHolder = new THREE.Group();
-  gunHolder.rotation.y = Math.PI / 2;
-  gunHolder.scale.setScalar(0.76);
-
-  // Crisp holographic reflex sight frame + glowing dot (lined up for Right-Click ADS!)
-  const holoGrp = new THREE.Group();
-  const hFrameM = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.78, roughness: 0.24 });
-  const hBase = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.018, 0.046), hFrameM);
-  const hSideL = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.055, 0.008), hFrameM); hSideL.position.set(0, 0.032, -0.022);
-  const hSideR = hSideL.clone(); hSideR.position.z = 0.022;
-  const hTop = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.008, 0.052), hFrameM); hTop.position.set(0, 0.06, 0);
-  const holoDotMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x22d3ee).multiplyScalar(1.9), toneMapped: false });
-  const holoDot = new THREE.Mesh(new THREE.SphereGeometry(0.0055, 8, 6), holoDotMat); holoDot.position.set(0.01, 0.034, 0);
-  holoGrp.add(hBase, hSideL, hSideR, hTop, holoDot);
-  holoGrp.position.set(0.08, 0.105, 0);
-  gunHolder.add(holoGrp);
-
-  const gunMeshSlot = new THREE.Group();
-  gunHolder.add(gunMeshSlot);
-
-  // First-person 3D barrel muzzle flash starburst
-  const fpFlashMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe066).multiplyScalar(2.0), transparent: true, opacity: 0.95, toneMapped: false });
-  const fpFlash = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), fpFlashMat);
-  fpFlash.scale.set(1.6, 1.0, 1.0);
-  fpFlash.visible = false;
-  gunHolder.add(fpFlash);
-
-  swayGrp.add(armR, armL, gunHolder);
-
-  const fp = { root, swayGrp, armR, armL, gunHolder, gunMeshSlot, holoGrp, holoDotMat, fpFlash, fpFlashMat, sleeveMat, gunKind: null, flashT: 0 };
-  setFPGun(fp, 'pistol');
-  return fp;
-}
-
-export function setFPGun(fp, kind) {
-  if (!fp || fp.gunKind === kind) return;
-  fp.gunKind = kind;
-  while (fp.gunMeshSlot.children.length) {
-    const c = fp.gunMeshSlot.children[0]; fp.gunMeshSlot.remove(c);
-    c.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
-  }
-  const gun = createGun3D(kind);
-  fp.gunMeshSlot.add(gun);
-
-  const muzzleX = { pistol: 0.40, shotgun: 0.80, rifle: 0.92, plasma: 0.78, flamer: 0.88, cryo: 0.76, railgun: 1.02, rocket: 0.78 }[kind] || 0.55;
-  fp.fpFlash.position.set(muzzleX, 0.04, 0);
-
-  // Adjust holo-sight height & support hand pose per weapon class
-  const isPistol = kind === 'pistol';
-  const isHeavy = kind === 'plasma' || kind === 'rocket' || kind === 'railgun';
-  fp.holoGrp.position.set(isPistol ? 0.10 : 0.16, isHeavy ? 0.155 : isPistol ? 0.088 : 0.105, 0);
-  fp.holoGrp.visible = kind !== 'rocket';
-  if (isPistol) {
-    fp.armL.position.set(-0.045, -0.145, 0.08);
-    fp.armL.rotation.set(0.12, -0.22, 0.25);
-  } else {
-    fp.armL.position.set(-0.105, -0.115, -0.14);
-    fp.armL.rotation.set(0.24, -0.46, 0.35);
-  }
-}
-
 // ================= First-Person Evolving 3D Vehicle Cockpit =================
 export function createCockpit3D(color) {
   const group = new THREE.Group();
@@ -1663,7 +1503,13 @@ export function setCockpitGun(cp, kind) {
   cp.gunKind = kind;
   while (cp.gunSlot.children.length) {
     const c = cp.gunSlot.children[0]; cp.gunSlot.remove(c);
-    c.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+    c.traverse(o => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) {
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of mats) { if (m.map && !m.map.userData?.shared) m.map.dispose(); m.dispose(); }
+      }
+    });
   }
   const gun = createGun3D(kind);
   gun.scale.setScalar(1.15);

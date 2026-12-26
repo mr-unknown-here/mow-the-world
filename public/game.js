@@ -2390,26 +2390,79 @@ function update(dt) {
     camera.lookAt(camTarget);
   }
 
-  // ---- Animate 3D First-Person Hands Viewmodel & 3D Driver Cockpit ----
+  // ---- Animate 3D Articulated First-Person Hands & Mechanical Hero Weapons ----
   if (fpHands) {
     const showHands = camMode === 0 && !me.mounted && !cine && !activeStation;
     fpHands.root.visible = showHands;
     if (showHands) {
       const moveNorm = clamp(mySpd / 140, 0, 1.35);
       const breathY = Math.sin(T * 2.2) * 0.004;
-      const bobX = me.grounded ? Math.cos(fpBobPhase) * 0.016 * moveNorm * (1 - adsBlend * 0.85) : 0;
-      const bobY = me.grounded ? Math.abs(Math.sin(fpBobPhase)) * 0.018 * moveNorm * (1 - adsBlend * 0.85) : -0.025;
+      const bobX = me.grounded ? Math.cos(fpBobPhase) * 0.015 * moveNorm * (1 - adsBlend * 0.85) : 0;
+      const bobY = me.grounded ? Math.abs(Math.sin(fpBobPhase)) * 0.017 * moveNorm * (1 - adsBlend * 0.85) : -0.025;
       const aspectFix = clamp(camera.aspect / 1.45, 0.52, 1.0);
-      const baseX = lerp(0.21 * aspectFix, 0.0, adsBlend), baseY = lerp(-0.185, -0.135, adsBlend), baseZ = lerp(-0.44, -0.34, adsBlend);
+      const adsYMap = { pistol: -0.112, shotgun: -0.118, rifle: -0.125, plasma: -0.155, flamer: -0.118, cryo: -0.128, railgun: -0.132, rocket: -0.145 };
+      const adsY = adsYMap[fpHands.gunKind] || -0.12;
+      const baseX = lerp(0.22 * aspectFix, 0.0, adsBlend), baseY = lerp(-0.145, adsY, adsBlend), baseZ = lerp(-0.52, -0.34, adsBlend);
       let relY = 0, relRotZ = 0, relRotX = 0;
+      const anim = fpHands.anim;
+
       if (reloadState) {
         const p = clamp((ts - reloadState.start) / reloadState.dur, 0, 1);
         const env = Math.sin(p * Math.PI);
-        relY = -env * 0.14; relRotZ = env * 0.65; relRotX = -env * 0.35;
-        fpHands.armL.position.y = -0.12 - Math.sin(clamp(p * 1.6, 0, 1) * Math.PI) * 0.16;
+        // Tactile 3-stage reload lifted cleanly into view: tilt weapon -> pull mag down -> slap fresh mag home!
+        const slapBump = p > 0.72 && p < 0.88 ? Math.sin(((p - 0.72) / 0.16) * Math.PI) * 0.026 : 0;
+        relY = env * 0.035 + slapBump;
+        relRotZ = env * 0.56;
+        relRotX = env * 0.18 + slapBump * 1.6;
+        const magDrop = p < 0.14 ? 0 : p < 0.48 ? ((p - 0.14) / 0.34) : p < 0.78 ? (1 - (p - 0.48) / 0.30) : 0;
+        if (anim && anim.mag) {
+          anim.mag.position.y = anim.magRestY - magDrop * 0.32;
+          anim.mag.rotation.z = -magDrop * 0.35;
+        }
+        fpHands.armL.position.set(
+          fpHands.armLRest.x + magDrop * 0.04,
+          fpHands.armLRest.y - magDrop * 0.22,
+          fpHands.armLRest.z + magDrop * 0.06
+        );
+        if (anim && anim.slide && p > 0.82) {
+          const rack = Math.sin(((p - 0.82) / 0.18) * Math.PI);
+          anim.slide.position.x = anim.slideRestX - rack * 0.09;
+        }
       } else {
-        fpHands.armL.position.y = lerp(fpHands.armL.position.y, fpHands.gunKind === 'pistol' ? -0.145 : -0.115, Math.min(1, dt * 14));
+        if (anim && anim.mag) {
+          anim.mag.position.y = lerp(anim.mag.position.y, anim.magRestY, Math.min(1, dt * 16));
+          anim.mag.rotation.z = lerp(anim.mag.rotation.z, 0, Math.min(1, dt * 16));
+        }
+        // Reciprocating Slide / Bolt / Shotgun Pump-Action!
+        let pumpPull = 0;
+        if (anim && anim.slide) {
+          if (anim.isPump) {
+            const sinceShot = (ts - lastShotClient) / 1000;
+            if (sinceShot > 0.10 && sinceShot < 0.38) pumpPull = Math.sin(((sinceShot - 0.10) / 0.28) * Math.PI) * 0.12;
+            anim.slide.position.x = anim.slideRestX - pumpPull;
+          } else {
+            anim.slide.position.x = anim.slideRestX - fpRecoil * 0.085;
+          }
+        }
+        fpHands.armL.position.set(
+          lerp(fpHands.armL.position.x, fpHands.armLRest.x, Math.min(1, dt * 16)),
+          lerp(fpHands.armL.position.y, fpHands.armLRest.y, Math.min(1, dt * 16)),
+          lerp(fpHands.armL.position.z, fpHands.armLRest.z + pumpPull * 0.78, Math.min(1, dt * 20))
+        );
       }
+
+      // Spinning energy rings (Plasma Cannon) & Cryo frost fins!
+      if (anim && anim.spin) {
+        anim.spin.rotation.x += dt * (1.8 + fpRecoil * 14);
+      }
+
+      // Left-wrist tactical Chrono Watch status glow (gold in Fever, red low HP, cyan normal!)
+      if (fpHands.watchGlowMat) {
+        const hpLow = (you.hp || 100) / Math.max(1, you.maxHp || 100) < 0.35;
+        const wHex = you.feverLeft > 0 ? 0xfacc15 : hpLow ? 0xff3b30 : 0x22d3ee;
+        fpHands.watchGlowMat.color.setHex(wHex).multiplyScalar(you.feverLeft > 0 ? 2.1 : 1.7);
+      }
+
       const swapDip = Math.sin(fpSwapT * Math.PI * 0.5) * 0.32;
       fpHands.swayGrp.position.set(
         baseX + bobX + fpSwayX * (1 - adsBlend * 0.65),
@@ -2421,7 +2474,7 @@ function update(dt) {
         fpSwayX * 1.4,
         -bobX * 1.8 + relRotZ + (isSprinting && !ads ? 0.22 : 0)
       );
-      fpHands.holoDotMat.color.setHex(lockedHead ? 0xffd60a : lockedEnemy ? 0xff3b30 : 0x22d3ee).multiplyScalar(1.9);
+      if (fpHands.holoDotMat) fpHands.holoDotMat.color.setHex(lockedHead ? 0xffd60a : lockedEnemy ? 0xff3b30 : 0x22d3ee).multiplyScalar(1.95);
       if (fpHands.flashT > 0) { fpHands.flashT -= dt; if (fpHands.flashT <= 0) fpHands.fpFlash.visible = false; }
     }
   }
@@ -2606,7 +2659,7 @@ function renderFX() {
   if (camMode === 0 && !activeStation) {
     const narrow = vw <= 780;
     const cw = narrow ? Math.min(200, vw - 390) : Math.min(340, vw - 560);
-    const ch = 22, cx0 = narrow ? (234 + (vw - 384 - cw) / 2) : (vw / 2 - cw / 2), cy0 = narrow ? 12 : 76;
+    const ch = 22, cx0 = narrow ? (234 + (vw - 384 - cw) / 2) : (vw / 2 - cw / 2), cy0 = narrow ? 12 : 88;
     if (cw > 110) {
       fctx.save();
       fctx.fillStyle = 'rgba(10, 16, 10, 0.72)';
