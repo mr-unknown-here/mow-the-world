@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Mow The World – 3D co-op mowing &amp; defense simulator</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three.module.js",
+    "three/addons/": "./vendor/addons/"
+  }
+}
+</script>
+</head>
+<body>
+<canvas id="game"></canvas>
+<canvas id="fx"></canvas>
+
+<div id="join" class="screen">
+  <div class="card">
+    <h1>🌱 MOW THE WORLD</h1>
+    <p class="sub"><b>Bandit Thieves</b> &amp; <b>Meteor Aliens</b> are invading! Every player owns their own <b>evolving 3D car</b>, wallet &amp; upgrades. Visit <b>Gus's Garage</b>, <b>Sgt. Rex's Armory</b> &amp; <b>Co-op HQ</b>—or hop into a friend's Gunner Seat!</p>
+    <label for="nameIn">Your name</label>
+    <input id="nameIn" maxlength="16" placeholder="Mower McMowface" autocomplete="off">
+    <label>Your car &amp; cap color</label>
+    <div id="colors"></div>
+    <label for="roomIn">World code (same code = play together!)</label>
+    <div class="room-pick">
+      <input id="roomIn" maxlength="8" value="VALLEY" autocomplete="off">
+      <button id="randRoomBtn" type="button" title="Create a private room code">🎲 Private</button>
+    </div>
+    <button id="playBtn" class="big">Start Adventure</button>
+    <p class="hint"><b>WASD</b> move · <b>Shift</b> Nitro · <b>Click/Space</b> shoot · <b>1-8</b> guns · <b>R</b> skill · <b>T</b> turret · <b>F</b> hop off · <b>G</b> gunner · <b>E</b> shops · <b>L</b> sky</p>
+    <p id="joinErr" class="err"></p>
+  </div>
+</div>
+
+<div id="hud" class="hidden">
+  <div id="stats" class="panel">
+    <div class="coins-row">
+      <div class="coins">💰 <span id="coins">0</span></div>
+      <div class="gems-pill" title="Meteor Gems (uncover buried shards, chests, quests & bosses!)">☄️ <span id="gems">0</span></div>
+      <span id="tierBadge" class="tier-badge">T0</span>
+    </div>
+    <div class="bagrow"><span>🛡️ Shield</span><span id="hpTxt">100/100</span></div>
+    <div class="bar hp"><div id="hpBar"></div></div>
+    <div class="bagrow"><span>🧺 Bag</span><span id="bagTxt">0/30</span></div>
+    <div class="bar"><div id="bagBar"></div></div>
+    <div class="bagrow"><span id="comboLbl">🔥 Fever</span><span id="feverTxt">0%</span></div>
+    <div class="bar fever"><div id="feverBar"></div></div>
+    <div id="buffPill" class="buff-pill hidden"></div>
+    <div id="bagVal" class="small"></div>
+    <div class="veh-actions">
+      <button id="mountBtn" title="Hop Off / Hop On (F)">🚶 Hop Off [F]</button>
+      <button id="hornBtn" title="Honk / Whistle Car (H)">📯 Honk [H]</button>
+    </div>
+    <div class="veh-actions">
+      <button id="skillBtn" title="Activate Car Skill (R) — Unlock at Tech Lab!">⚡ Skill [R]</button>
+      <button id="deployBtn" title="Deploy Field Sentry Turret (T) — Costs 3 Meteor Gems">🏰 Turret [T]</button>
+    </div>
+  </div>
+
+  <div id="top" class="panel">
+    <div class="room">
+      World <b id="roomCode"></b>
+      <button id="storyBtn" title="Watch Story Intro">🎬 Story</button>
+      <button id="camBtn" title="Switch camera (V)">🎥 Cam: Isometric</button>
+      <button id="skyBtn" title="Auto Day/Night Cycle (2× Night Loot!) or Manual Override (L)">🔄 Auto · ☀️ Day</button>
+      <button id="bloomBtn" class="icon-btn" title="Toggle HDR Glow Bloom">✨</button>
+      <button id="bgmBtn" class="icon-btn" title="Toggle Music (M)">🎵</button>
+      <button id="sfxBtn" class="icon-btn" title="Toggle Sound FX">🔊</button>
+      <button id="crewBtn" title="View Crew">👥 <span id="pplCount">1</span></button>
+      <button id="shareBtn">🔗 Invite</button>
+    </div>
+    <div id="worldTxt" class="small"></div>
+    <div class="bar thin"><div id="goalBar"></div></div>
+  </div>
+
+  <div id="bossBar" class="hidden">
+    <div class="boss-hdr"><span id="bossName">👑 BOSS</span><span id="bossHpTxt">0/0</span></div>
+    <div class="bar boss"><div id="bossFill"></div></div>
+    <div id="bossSub" class="boss-sub hidden"></div>
+  </div>
+
+  <div id="eventBar" class="hidden">
+    <span id="eventTxt">☄️ METEOR SHOWER!</span>
+    <b id="eventLeft">45s</b>
+  </div>
+
+  <div id="questBox" class="panel">
+    <div class="q-hdr">
+      <b>🎯 Quests</b>
+      <button id="qToggle" class="ghost" title="Collapse/Expand Quests">▾</button>
+    </div>
+    <div id="questList"></div>
+  </div>
+
+  <div id="crewDrawer" class="panel hidden">
+    <div class="drawer-hdr">
+      <b>👥 Crew Leaderboard</b>
+      <button id="crewClose" class="ghost">✕</button>
+    </div>
+    <div id="tab-ppl" class="tab"></div>
+  </div>
+
+  <div id="prompt" class="hidden">
+    <button id="promptBtn"><span class="key" id="promptKey">E</span> <span id="promptTxt">Talk to Old Gus</span></button>
+  </div>
+
+  <div id="gunBar"></div>
+
+  <div id="chat" class="panel">
+    <div id="chatLog"></div>
+    <input id="chatIn" maxlength="140" placeholder="Press Enter to chat…" autocomplete="off">
+  </div>
+
+  <div id="banner" class="hidden"></div>
+</div>
+
+<div id="stationModal" class="hidden">
+  <div class="st-hdr">
+    <h2 id="stTitle">🔧 Gus's Upgrade Garage</h2>
+    <div class="st-right">
+      <span class="st-coins">💰 <span id="stCoins">0</span></span>
+      <span class="st-gems">☄️ <span id="stGems">0</span></span>
+      <button id="stClose" class="ghost" title="Close (Esc)">✕ [Esc]</button>
+    </div>
+  </div>
+  <div id="npcBox">
+    <div id="npcAvatar">🔧</div>
+    <div class="npc-speech">
+      <div id="npcName">Old Gus</div>
+      <div id="npcLine">"Pull up a stool, kid!"</div>
+    </div>
+  </div>
+  <div id="stBody">
+    <div id="tab-up" class="tab hidden"></div>
+    <div id="tab-guns" class="tab hidden"></div>
+    <div id="tab-lab" class="tab hidden"></div>
+    <div id="tab-team" class="tab hidden"></div>
+    <div id="tab-info" class="tab hidden"></div>
+  </div>
+</div>
+
+<div id="cinema" class="hidden">
+  <div class="cbar top">
+    <div id="cineChapter">PROLOGUE · THE GREAT OVERGROWTH</div>
+    <button id="cineSkip">Skip ⏭ [Esc]</button>
+  </div>
+  <div class="cbar bot">
+    <div class="cine-sub">
+      <div id="cineSpeaker">NARRATOR</div>
+      <div id="cineText"></div>
+    </div>
+    <button id="cineNext">Next ▶ [Space]</button>
+  </div>
+</div>
+
+<div id="shareModal" class="screen hidden">
+  <div class="card">
+    <h2>Invite friends 🤝</h2>
+    <p>Send this link. Anyone who opens it joins <b>your</b> world with their <b>own</b> car, wallet &amp; upgrades:</p>
+    <input id="shareLink" readonly>
+    <button id="copyBtn" class="big">Copy link</button>
+    <p id="shareNote" class="hint"></p>
+    <button id="closeShare" class="ghost">Close</button>
+  </div>
+</div>
+
+<div id="conn" class="hidden">Connection lost. Reconnecting…</div>
+<script type="module" src="game.js"></script>
+</body>
+</html>
