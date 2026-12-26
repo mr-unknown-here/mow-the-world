@@ -12,9 +12,11 @@ let engOsc1 = null, engOsc2 = null, engFilter = null, engGain = null;
 let nitroSrc = null, nitroFilter = null, nitroGain = null;
 let mowLastAt = 0;
 
-// Settings persisted in localStorage
-let musicOn = localStorage.getItem('mtw_music') !== '0';
-let sfxOn = localStorage.getItem('mtw_sfx') !== '0';
+// Settings persisted safely in localStorage (iframe-safe!)
+const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+let musicOn = lsGet('mtw_music') !== '0';
+let sfxOn = lsGet('mtw_sfx') !== '0';
 let combatLevel = 0; // 0..1 smooth crossfade
 let bossMode = false;
 let feverMode = false;
@@ -155,7 +157,7 @@ export function isSfxEnabled() { return sfxOn; }
 
 export function setMusicEnabled(v) {
   musicOn = !!v;
-  localStorage.setItem('mtw_music', musicOn ? '1' : '0');
+  lsSet('mtw_music', musicOn ? '1' : '0');
   if (ctx && musicBus) {
     musicBus.gain.setTargetAtTime(musicOn ? 0.34 : 0.0001, ctx.currentTime, 0.08);
   }
@@ -163,7 +165,7 @@ export function setMusicEnabled(v) {
 
 export function setSfxEnabled(v) {
   sfxOn = !!v;
-  localStorage.setItem('mtw_sfx', sfxOn ? '1' : '0');
+  lsSet('mtw_sfx', sfxOn ? '1' : '0');
   if (ctx && sfxBus) {
     sfxBus.gain.setTargetAtTime(sfxOn ? 0.92 : 0.0001, ctx.currentTime, 0.06);
   }

@@ -17,9 +17,14 @@ const ENEMY_TYPES = ['thief', 'alien', 'ufo', 'nightstalker', 'convoy', 'pylon',
 const PICKUP_TYPES = ['chest', 'clover', 'shard', 'cryo', 'airdrop', 'meteorCore'];
 const TIER_NAMES = ['T0 Tractor', 'T1 Buggy', 'T2 Cyber-Rig', 'T3 Apex'];
 
+const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+const ssGet = k => { try { return sessionStorage.getItem(k); } catch { return null; } };
+const ssSet = (k, v) => { try { sessionStorage.setItem(k, v); } catch {} };
+
 let room = (new URLSearchParams(location.search).get('room') || 'VALLEY').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'VALLEY';
-let myName = localStorage.getItem('mtw_name') || '';
-let myColor = localStorage.getItem('mtw_color') || COLORS[Math.floor(Math.random() * COLORS.length)];
+let myName = lsGet('mtw_name') || '';
+let myColor = lsGet('mtw_color') || COLORS[Math.floor(Math.random() * COLORS.length)];
 
 const DEFAULT_CFG = {
   W: 128, H: 96, CELL: 20, silo: 0.12, fertBoost: 0.4, rings: [0.32, 0.50, 0.68, 0.84],
@@ -94,9 +99,9 @@ let reconnecting = false;
 let activeStation = null; // null | 'garage' | 'armory' | 'lab' | 'hq' | 'barnaby' | 'lore'
 let activePrompt = null;
 let bellSwing = 0, bellVel = 0;
-let camShake = 0, skyPref = localStorage.getItem('mtw_sky_pref') || 'auto', skyMode = 'day', serverSky = [0, 120];
+let camShake = 0, skyPref = lsGet('mtw_sky_pref') || 'auto', skyMode = 'day', serverSky = [0, 120];
 let bossHud = null, evHud = null;
-let bloomOn = localStorage.getItem('mtw_bloom') !== '0';
+let bloomOn = lsGet('mtw_bloom') !== '0';
 const SKY_PREFS = ['auto', 'day', 'sunset', 'night'];
 const SKY_ORDER = ['day', 'sunset', 'night'];
 const SKY_LABELS = { day: '☀️ Day', sunset: '🌅 Sunset', night: '🌙 Night' };
@@ -158,11 +163,11 @@ $('roomIn').addEventListener('keydown', e => { if (e.key === 'Enter') $('playBtn
 $('playBtn').addEventListener('click', () => {
   initAudio();
   myName = $('nameIn').value.trim().slice(0, 16) || 'Mower' + Math.floor(Math.random() * 900 + 100);
-  localStorage.setItem('mtw_name', myName);
-  localStorage.setItem('mtw_color', myColor);
+  lsSet('mtw_name', myName);
+  lsSet('mtw_color', myColor);
   room = $('roomIn').value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'VALLEY';
   $('roomIn').value = room;
-  history.replaceState(null, '', '?room=' + room);
+  try { history.replaceState(null, '', '?room=' + room); } catch {}
   $('playBtn').disabled = true; $('playBtn').textContent = 'Connecting…';
   connect();
 });
@@ -196,7 +201,7 @@ function updateAudioBtns() {
 function cycleSkyPref() {
   initAudio();
   skyPref = SKY_PREFS[(SKY_PREFS.indexOf(skyPref) + 1) % SKY_PREFS.length];
-  localStorage.setItem('mtw_sky_pref', skyPref);
+  lsSet('mtw_sky_pref', skyPref);
   setSkyMode(skyPref === 'auto' ? (SKY_ORDER[serverSky[0]] || 'day') : skyPref);
   sfx('blip');
 }
@@ -221,7 +226,7 @@ $('camBtn').addEventListener('click', toggleCamMode);
 $('skyBtn').addEventListener('click', cycleSkyPref);
 $('bloomBtn').addEventListener('click', () => {
   initAudio();
-  bloomOn = !bloomOn; localStorage.setItem('mtw_bloom', bloomOn ? '1' : '0');
+  bloomOn = !bloomOn; lsSet('mtw_bloom', bloomOn ? '1' : '0');
   updateAudioBtns(); sfx('blip');
 });
 $('bgmBtn').addEventListener('click', () => { initAudio(); setMusicEnabled(!isMusicEnabled()); updateAudioBtns(); sfx('blip'); });
@@ -245,8 +250,8 @@ function connect() {
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
   ws.onopen = () => {
     $('conn').classList.add('hidden');
-    const sTok = sessionStorage.getItem('mtw_stab_' + room);
-    const lTok = localStorage.getItem('mtw_tok_' + room);
+    const sTok = ssGet('mtw_stab_' + room);
+    const lTok = lsGet('mtw_tok_' + room);
     send({
       t: 'join', room, name: myName, color: myColor,
       token: sTok || lTok || '',
@@ -268,8 +273,8 @@ function handle(m) {
       const sizeChanged = m.cfg.W !== W || m.cfg.H !== H || m.cfg.CELL !== C || m.cfg.silo !== cfg.silo;
       cfg = m.cfg; W = cfg.W; H = cfg.H; C = cfg.CELL;
       offset = m.now - Date.now(); myId = m.id; lan = m.lan || [];
-      sessionStorage.setItem('mtw_stab_' + room, m.token);
-      localStorage.setItem('mtw_tok_' + room, m.token);
+      ssSet('mtw_stab_' + room, m.token);
+      lsSet('mtw_tok_' + room, m.token);
       if (sizeChanged || !cutAt) { initZoneGrid(); buildHomestead(); }
       for (let i = 0; i < W * H; i++) cutAt[i] = m.now - m.cut[i];
       you = m.you; localBag = you.bag; team = m.team; won = team.won;
@@ -299,8 +304,8 @@ function handle(m) {
       $('roomCode').textContent = room;
       updateCamBtn();
       buildShop(); buildArmory(); renderGunBar(); renderTeam(); renderPeople(); renderStats(); renderQuests(); updateMountBtn(); updateAudioBtns();
-      if (isFirstJoin && !localStorage.getItem('mtw_intro_' + room)) {
-        localStorage.setItem('mtw_intro_' + room, '1');
+      if (isFirstJoin && !lsGet('mtw_intro_' + room)) {
+        lsSet('mtw_intro_' + room, '1');
         startIntroCutscene();
       }
       break;
@@ -1422,7 +1427,7 @@ function applySkyLights() {
 function setSkyMode(mode) {
   if (!SKY_ORDER.includes(mode)) mode = 'day';
   skyMode = mode;
-  localStorage.setItem('mtw_sky', mode);
+  lsSet('mtw_sky', mode);
   if (!envMaps[mode]) envMaps[mode] = createValleyEnvMap(renderer, mode);
   scene.environment = envMaps[mode].texture;
 

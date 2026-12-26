@@ -1,3 +1,13 @@
+---
+title: Mow The World
+emoji: 🌱
+colorFrom: green
+colorTo: yellow
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # 🌱 Mow The World — 3D Co-op Mowing & Defense Simulator
 
 A browser-based 3D co-op online simulator inspired by mana.gs games. Mow cosmic turf, defend Homestead Valley from **Bandit Thieves** & **Meteor Aliens**, hop off on foot to visit interactive 3D shops, evolve your personal 3D rig across 4 tiers, ride shotgun in a friend's Gunner Seat, and unlock new biomes until your crew builds **The World Mower**.
