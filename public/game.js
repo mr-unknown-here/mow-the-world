@@ -4,7 +4,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { initAudio, sfx, setMusicEnabled, setSfxEnabled, isMusicEnabled, isSfxEnabled, setAudioMood, updateEngineAudio } from './audio.js';
-import { TEX, makeLabelSprite, createValleyEnvMap, createSkyAtmosphere, createAtmosphereMotes, buildBiomeFlora, createCharacter3D, setCharGun, setCharHat, createVehicle3D, createEnemy3D, createPickup3D, createGadget3D, createHazard3D, buildSceneryModels, buildHomesteadModels } from './models.js';
+import { TEX, makeLabelSprite, createValleyEnvMap, createSkyAtmosphere, createAtmosphereMotes, buildBiomeFlora, createCharacter3D, setCharGun, setCharHat, createVehicle3D, createEnemy3D, createPickup3D, createGadget3D, createHazard3D, buildSceneryModels, buildHomesteadModels, createFirstPersonHands3D, setFPGun, createCockpit3D, setCockpitGun } from './models.js';
 
 // ================= Mow The World – 3D Co-op Mowing & Defense =================
 const $ = id => document.getElementById(id);
@@ -90,10 +90,20 @@ let ws = null, cfg = DEFAULT_CFG, W = 128, H = 96, C = 20;
 let cutAt = null, zoneIdx = null, offset = 0, myId = -1;
 let me = null, you = null, team = null, meta = new Map(), others = new Map(), enemies = new Map(), pickups = new Map(), gadgets = new Map(), hazards = new Map(), lan = [];
 let localBag = 0, pending = [], floats = [], confetti = [], orbitalBeams = [];
-let keys = {}, mouseFire = false, mouseClient = { x: innerWidth / 2, y: innerHeight / 2 }, pointerOverCanvas = false, lockedEnemy = null, orbitDrag = null, walkTarget = null;
+let keys = {}, mouseFire = false, mouseClient = { x: innerWidth / 2, y: innerHeight / 2 }, pointerOverCanvas = false, lockedEnemy = null, lockedHead = false, orbitDrag = null, walkTarget = null;
 let T = 0, lastPosSend = 0, lastCutSend = 0, lastSell = 0, lastShotClient = 0, sentPos = '';
 let joined = false, won = false, dpr = 1;
+// Camera modes: 0 = First-Person & Cockpit (Default!), 1 = 3rd-Person Chase, 2 = Classic Isometric
 let camMode = 0, camYaw = Math.PI / 2, chaseYaw = Math.PI / 2, camDist = 22;
+let fpYaw = -Math.PI / 2, fpPitch = -0.05;
+let fpSens = Math.max(0.2, Math.min(2.5, +(lsGet('mtw_sens') || 1.0)));
+let fpFov = Math.max(65, Math.min(100, +(lsGet('mtw_fov') || 76)));
+let fpInvertY = lsGet('mtw_invy') === '1';
+let pointerLocked = false, unlockIntent = false, pauseOpen = false;
+let ads = false, adsBlend = 0, fpRecoil = 0, fpRecoilPitch = 0, fpSwayX = 0, fpSwayY = 0, fpBobPhase = 0, fpSwapT = 0, landDip = 0, stepDist = 0;
+let magAmmo = {}, reloadState = null, autoReloadTimer = 0;
+let hitmarker = { t: 0, crit: false, shielded: false };
+let fpHands = null, cockpit = null;
 let lastRainbowT = 0, lastU = -1, lastF = -1;
 let reconnecting = false;
 let activeStation = null; // null | 'garage' | 'armory' | 'lab' | 'hq' | 'barnaby' | 'lore'
@@ -172,9 +182,125 @@ $('playBtn').addEventListener('click', () => {
   connect();
 });
 
-// ================= HUD buttons =================
-function updateCamBtn() { const b = $('camBtn'); if (b) b.textContent = camMode === 0 ? '🎥 Iso' : '🎥 Chase'; }
-function toggleCamMode() { camMode = camMode === 0 ? 1 : 0; if (camMode === 1 && me) chaseYaw = me.a + Math.PI; updateCamBtn(); }
+// ================= HUD buttons, Pointer Lock & Pause Menu =================
+function updateCamBtn() {
+  const b = $('camBtn');
+  if (b) b.textContent = camMode === 0 ? '👁️ FPS' : camMode === 1 ? '🎥 Chase' : '🗺️ Iso';
+  updateLockHint();
+}
+function requestLock() {
+  if (!joined || cine || activeStation || pauseOpen || camMode !== 0) return;
+  try {
+    if (cv.requestPointerLock) {
+      const p = cv.requestPointerLock();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    }
+  } catch {}
+}
+function releasePointerLock() {
+  if (document.pointerLockElement) {
+    unlockIntent = true;
+    try { document.exitPointerLock(); } catch {}
+  }
+}
+function updateLockHint() {
+  const lh = $('lockHint');
+  if (!lh) return;
+  const show = joined && !cine && !activeStation && !pauseOpen && camMode === 0 && !pointerLocked;
+  lh.classList.toggle('hidden', !show);
+}
+function toggleCamMode() {
+  camMode = (camMode + 1) % 3;
+  if (camMode !== 0) { ads = false; releasePointerLock(); }
+  else if (me) { fpYaw = me.mounted ? me.ma : me.a; fpPitch = -0.05; }
+  if (camMode === 1 && me) chaseYaw = (me.mounted ? me.ma : me.a) + Math.PI;
+  updateCamBtn(); sfx('blip');
+}
+function openPause() {
+  if (!joined || cine) return;
+  pauseOpen = true; mouseFire = false; ads = false; keys = {};
+  releasePointerLock();
+  if ($('sensIn')) { $('sensIn').value = fpSens; $('sensVal').textContent = fpSens.toFixed(2) + '×'; }
+  if ($('fovIn')) { $('fovIn').value = fpFov; $('fovVal').textContent = fpFov + '°'; }
+  if ($('invYIn')) $('invYIn').checked = fpInvertY;
+  $('pauseModal').classList.remove('hidden');
+  updateLockHint();
+}
+function closePause(lockAfter = false) {
+  pauseOpen = false;
+  $('pauseModal').classList.add('hidden');
+  if (lockAfter && camMode === 0) requestLock();
+  updateLockHint();
+}
+document.addEventListener('pointerlockchange', () => {
+  const wasLocked = pointerLocked;
+  pointerLocked = (document.pointerLockElement === cv);
+  if (pointerLocked) {
+    unlockIntent = false;
+    if (pauseOpen) closePause(false);
+  } else if (wasLocked) {
+    mouseFire = false; ads = false;
+    if (!unlockIntent && joined && !cine && !activeStation && !pauseOpen && camMode === 0) {
+      openPause();
+    }
+    unlockIntent = false;
+  }
+  updateLockHint();
+});
+
+// Magazine, Ammo & Reload Helpers
+function getWeaponMag(k) { return (cfg.weapons && cfg.weapons[k] && cfg.weapons[k].mag) || 12; }
+function getAmmo(k) {
+  if (!k) return 0;
+  if (magAmmo[k] === undefined) magAmmo[k] = getWeaponMag(k);
+  return magAmmo[k];
+}
+function startReload() {
+  if (!joined || !you || cine || activeStation || pauseOpen || reloadState) return;
+  const k = you.gun, maxM = getWeaponMag(k);
+  if (getAmmo(k) >= maxM) return;
+  const dur = (cfg.weapons && cfg.weapons[k] && cfg.weapons[k].reload) || 1400;
+  reloadState = { gun: k, start: performance.now(), dur };
+  autoReloadTimer = 0; ads = false;
+  sfx('reloadStart');
+  renderAmmo();
+}
+function equipWeaponLocal(k) {
+  if (!you || !you.guns || !you.guns[k] || you.guns[k].lvl <= 0) return;
+  if (you.gun === k) return;
+  reloadState = null; autoReloadTimer = 0;
+  fpSwapT = 1.0;
+  send({ t: 'equip', k });
+  sfx('blip');
+}
+function cycleWeapon(dir) {
+  if (!you || !you.guns) return;
+  const owned = WPK.filter(k => you.guns[k] && you.guns[k].lvl > 0);
+  if (owned.length <= 1) return;
+  const idx = owned.indexOf(you.gun);
+  const next = owned[(idx + dir + owned.length) % owned.length];
+  equipWeaponLocal(next);
+}
+function renderAmmo() {
+  const box = $('ammoBox');
+  if (!box || !you || !cfg.weapons) return;
+  const k = you.gun || 'pistol', w = cfg.weapons[k] || { icon: '🔫', name: 'Blaster' };
+  const maxM = getWeaponMag(k), cur = getAmmo(k);
+  $('ammoGun').textContent = `${w.icon} ${w.name}`;
+  if (reloadState && reloadState.gun === k) {
+    $('ammoState').textContent = 'RELOADING';
+    $('ammoCur').textContent = '↻';
+    $('ammoMax').textContent = maxM;
+    box.classList.add('reloading'); box.classList.remove('low');
+  } else {
+    $('ammoState').textContent = ads ? '🎯 ADS' : (camMode === 0 ? 'RMB' : 'Ready');
+    $('ammoCur').textContent = cur;
+    $('ammoMax').textContent = maxM;
+    $('reloadBar').style.width = (cur / Math.max(1, maxM) * 100) + '%';
+    box.classList.remove('reloading');
+    box.classList.toggle('low', cur <= Math.max(1, Math.ceil(maxM * 0.25)));
+  }
+}
 function updateMountBtn() {
   const b = $('mountBtn'); if (!b || !me) return;
   if (me.riding) { b.textContent = '🚶 Exit [F]'; b.classList.add('onfoot'); }
@@ -237,8 +363,15 @@ $('skillBtn').addEventListener('click', triggerActiveSkill);
 $('deployBtn').addEventListener('click', quickDeployTurret);
 $('qToggle').addEventListener('click', () => { const qb = $('questBox'); qb.classList.toggle('collapsed'); $('qToggle').textContent = qb.classList.contains('collapsed') ? '▸' : '▾'; });
 $('storyBtn').addEventListener('click', () => startIntroCutscene());
-$('crewBtn').addEventListener('click', () => $('crewDrawer').classList.toggle('hidden'));
+$('crewBtn').addEventListener('click', () => { releasePointerLock(); $('crewDrawer').classList.toggle('hidden'); });
 $('crewClose').addEventListener('click', () => $('crewDrawer').classList.add('hidden'));
+$('pauseBtn').addEventListener('click', () => { if (pauseOpen) closePause(false); else openPause(); });
+$('resumeBtn').addEventListener('click', () => closePause(true));
+$('pauseCloseBtn').addEventListener('click', () => closePause(false));
+$('pauseCamBtn').addEventListener('click', () => { toggleCamMode(); closePause(false); });
+$('sensIn').addEventListener('input', e => { fpSens = +e.target.value; $('sensVal').textContent = fpSens.toFixed(2) + '×'; lsSet('mtw_sens', String(fpSens)); });
+$('fovIn').addEventListener('input', e => { fpFov = +e.target.value; $('fovVal').textContent = fpFov + '°'; lsSet('mtw_fov', String(fpFov)); });
+$('invYIn').addEventListener('change', e => { fpInvertY = e.target.checked; lsSet('mtw_invy', fpInvertY ? '1' : '0'); });
 $('stClose').addEventListener('click', closeStation);
 $('promptBtn').addEventListener('click', () => { if (activePrompt) activePrompt.run(true); });
 $('cineSkip').addEventListener('click', endCutscene);
@@ -284,9 +417,10 @@ function handle(m) {
           x: you.x, y: you.y, a: -Math.PI / 2, vx: 0, vy: 0,
           mounted: you.mounted !== false,
           mx: you.mx != null ? you.mx : you.x, my: you.my != null ? you.my : you.y, ma: you.ma != null ? you.ma : -Math.PI / 2,
-          riding: you.riding || 0, boost: false,
-          sitting: false, steer: 0, walkPhase: 0, wheelSpin: 0, bladeSpin: 0
+          riding: you.riding || 0, boost: false, jy: 0, jvy: 0, grounded: true,
+          sitting: false, steer: 0, steerVis: 0, walkPhase: 0, wheelSpin: 0, bladeSpin: 0
         };
+        fpYaw = me.ma; fpPitch = -0.05;
       } else {
         me.mounted = you.mounted !== false; me.riding = you.riding || 0;
         if (you.mx != null) { me.mx = you.mx; me.my = you.my; me.ma = you.ma || 0; }
@@ -303,7 +437,7 @@ function handle(m) {
       $('join').classList.add('hidden'); $('hud').classList.remove('hidden');
       $('roomCode').textContent = room;
       updateCamBtn();
-      buildShop(); buildArmory(); renderGunBar(); renderTeam(); renderPeople(); renderStats(); renderQuests(); updateMountBtn(); updateAudioBtns();
+      buildShop(); buildArmory(); renderGunBar(); renderAmmo(); renderTeam(); renderPeople(); renderStats(); renderQuests(); updateMountBtn(); updateAudioBtns(); updateLockHint();
       if (isFirstJoin && !lsGet('mtw_intro_' + room)) {
         lsSet('mtw_intro_' + room, '1');
         startIntroCutscene();
@@ -316,7 +450,7 @@ function handle(m) {
       if (team && m.tc != null && m.tc !== team.totalCut) { team.totalCut = m.tc; renderStats(); }
       const seen = new Set();
       for (const row of m.p) {
-        const [id, x, y, a, bag, rad, mnt = 1, mx = x, my = y, ma = a, cTier = 0, tur = 0, gIdx = 0, riding = 0, hpFrac = 1, boost = 0, fever = 0, hDr = 0, lDr = 0, hatIdx = 0, trIdx = 0] = row;
+        const [id, x, y, a, bag, rad, mnt = 1, mx = x, my = y, ma = a, cTier = 0, tur = 0, gIdx = 0, riding = 0, hpFrac = 1, boost = 0, fever = 0, hDr = 0, lDr = 0, hatIdx = 0, trIdx = 0, jy = 0] = row;
         if (id === myId) continue;
         seen.add(id);
         let o = others.get(id);
@@ -328,13 +462,13 @@ function handle(m) {
           setCharHat(mower.driverGroup, HATK[hatIdx] || 'cap');
           char.group.visible = false;
           scene.add(mower.group); scene.add(char.group);
-          o = { x, y, a, tx: x, ty: y, ta: a, bag, rad, mounted: !!mnt, mx, my, ma, tmx: mx, tmy: my, tma: ma, carTier: cTier, turret: tur, gunIdx: gIdx, riding, hpFrac, boost: !!boost, fever: !!fever, hDr, lDr, hatIdx, trIdx, steer: 0, mower, char, name: nm, color: col, wheelSpin: 0, bladeSpin: Math.random() * 10, walkPhase: 0 };
+          o = { x, y, a, tx: x, ty: y, ta: a, bag, rad, mounted: !!mnt, mx, my, ma, tmx: mx, tmy: my, tma: ma, carTier: cTier, turret: tur, gunIdx: gIdx, riding, hpFrac, boost: !!boost, fever: !!fever, hDr, lDr, hatIdx, trIdx, jy, tjy: jy, steer: 0, mower, char, name: nm, color: col, wheelSpin: 0, bladeSpin: Math.random() * 10, walkPhase: 0 };
           others.set(id, o);
         }
         o.tx = x; o.ty = y; o.ta = a; o.bag = bag; o.rad = rad;
         o.mounted = !!mnt; o.tmx = mx; o.tmy = my; o.tma = ma;
         o.carTier = cTier; o.turret = tur; o.riding = riding; o.hpFrac = hpFrac; o.boost = !!boost;
-        o.fever = !!fever; o.hDr = hDr; o.lDr = lDr; o.trIdx = trIdx;
+        o.fever = !!fever; o.hDr = hDr; o.lDr = lDr; o.trIdx = trIdx; o.tjy = jy;
         if (o.gunIdx !== gIdx) { o.gunIdx = gIdx; setCharGun(o.char, WPK[gIdx] || 'pistol'); }
         if (o.hatIdx !== hatIdx) { o.hatIdx = hatIdx; const ht = HATK[hatIdx] || 'cap'; setCharHat(o.char, ht); setCharHat(o.mower.driverGroup, ht); }
       }
@@ -461,14 +595,19 @@ function handle(m) {
         me.riding = you.riding || 0;
         if (me.riding) me.mounted = false;
       }
-      if (myChar && prevGun !== you.gun) setCharGun(myChar, you.gun);
+      if (myChar && prevGun !== you.gun) {
+        setCharGun(myChar, you.gun);
+        if (fpHands) setFPGun(fpHands, you.gun);
+        if (cockpit) setCockpitGun(cockpit, you.gun);
+        fpSwapT = 1.0; reloadState = null;
+      }
       if (myChar && you.hat && prevHat !== you.hat) { setCharHat(myChar, you.hat); if (myMower) setCharHat(myMower.driverGroup, you.hat); }
       if (you.carTier > prevTier && joined) {
         showBanner(`🚗 VEHICLE EVOLVED: ${TIER_NAMES[you.carTier]}!`, 3200);
         sfx('evolve'); camShake = Math.max(camShake, 0.35);
         if (me) { spawnSparkBurst(me.mx / C, 1.2, me.my / C, 28); spawnShockwave(me.mx / C, 0.25, me.my / C, 0xffd60a, 4.5); }
       }
-      renderStats(); renderQuests(); updateShop(); updateArmory(); renderGunBar(); updateTeamButtons(); updateMountBtn();
+      renderStats(); renderQuests(); updateShop(); updateArmory(); renderGunBar(); renderAmmo(); updateTeamButtons(); updateMountBtn();
       if (activeStation === 'lab') renderLab();
       break;
     }
@@ -570,6 +709,11 @@ function handle(m) {
       } else if (m.k === 'deploy') {
         sfx('deploy'); spawnSparkBurst(m.wx, 0.8, m.wz, 16);
         floats.push({ wx: m.wx, wy: 2.5, wz: m.wz, txt: m.kind === 'beacon' ? '💚 Repair Beacon!' : '🏰 Sentry Deployed!', col: '#67e8f9', life: 1.6 });
+      } else if (m.k === 'hit') {
+        hitmarker = { t: m.crit ? 0.30 : 0.16, crit: !!m.crit, shielded: !!m.shielded };
+        sfx(m.shielded ? 'empty' : m.crit ? 'headshot' : 'hitmarker');
+        if (m.crit) floats.push({ wx: m.wx, wy: (m.wy || 2.0) + 0.55, wz: m.wz, txt: `💥 2× CRIT -${m.dmg}!`, col: '#ffd60a', life: 1.05 });
+        else if (m.shielded) floats.push({ wx: m.wx, wy: (m.wy || 2.2) + 0.4, wz: m.wz, txt: '🛡️ SHIELDED', col: '#67e8f9', life: 0.7 });
       }
       break;
     case 'win': if (!won) { won = true; updateMonumentVisibility(); winCelebration(); playVictoryCutscene(); } break;
@@ -626,7 +770,7 @@ function renderStats() {
 
   $('bagTxt').textContent = `${Math.min(localBag, cap)}/${cap}`;
   $('bagBar').style.width = Math.min(100, localBag / cap * 100) + '%';
-  $('bagVal').textContent = you.bagValue ? `Worth 💰${fmt(you.bagValue)} · Bring to Barn!` : (me && me.riding ? 'Gunner Seat! Shoot everything!' : (me && !me.mounted ? 'On foot — visit shops or [F] car' : 'Mow grass · [Shift] Nitro · [R] Skill'));
+  $('bagVal').textContent = you.bagValue ? `Worth 💰${fmt(you.bagValue)} · Bring to Barn!` : (me && me.riding ? 'Gunner Seat! Shoot everything!' : (me && !me.mounted ? 'On foot — [E] shops · [F] car' : 'Mow grass · [Shift] Nitro · [Q] Skill'));
   $('stats').classList.toggle('full', localBag >= cap);
 
   // Combo Streak & Fever Overdrive meter
@@ -645,16 +789,16 @@ function renderStats() {
     bp.classList.remove('hidden');
   } else bp.classList.add('hidden');
 
-  // Skill [R] & Deploy Turret [T] buttons
+  // Skill [Q] & Deploy Turret [T] buttons
   const sb = $('skillBtn');
   if (sb) {
     const sk = you.activeSkill && cfg.skills && cfg.skills[you.activeSkill];
-    if (!sk) { sb.textContent = '🧪 Skill [R]'; sb.classList.remove('ready'); }
+    if (!sk) { sb.textContent = '🧪 Skill [Q]'; sb.classList.remove('ready'); }
     else if ((you.skillLeft || 0) > 0) { sb.textContent = `${sk.icon} ${you.skillLeft}s`; sb.classList.remove('ready'); }
-    else { sb.textContent = `${sk.icon} Ready [R]`; sb.classList.add('ready'); }
+    else { sb.textContent = `${sk.icon} Ready [Q]`; sb.classList.add('ready'); }
   }
   const db = $('deployBtn');
-  if (db) db.textContent = `🏰 Turret (${you.gems >= 3 ? '3☄️' : 'Need 3☄️'})`;
+  if (db) db.textContent = you.gems >= 3 ? '🏰 Turret [T]' : '🏰 Turret (3☄️)';
 
   const pr = activeProject();
   if (pr) {
@@ -684,7 +828,7 @@ function renderGunBar() {
   }).join('');
   $('gunBar').querySelectorAll('.gslot').forEach(el => el.addEventListener('click', () => {
     const k = el.dataset.gun;
-    if (you.guns[k] && you.guns[k].lvl > 0) { send({ t: 'equip', k }); sfx('blip'); }
+    if (you.guns[k] && you.guns[k].lvl > 0) equipWeaponLocal(k);
     else showBanner('Visit 🔫 Sgt. Rex\'s Armory (NW Plaza) to unlock!', 2400);
   }));
 }
@@ -782,7 +926,7 @@ function updateArmory() {
 function renderLab() {
   if (!you || !you.lab || !cfg.skills) return;
   const el = $('tab-lab');
-  let html = `<div class="lab-sec">⚡ Active Car Skills (Press [R])</div>`;
+  let html = `<div class="lab-sec">⚡ Active Car Skills (Press [Q])</div>`;
   for (const [k, sp] of Object.entries(cfg.skills)) {
     const info = you.lab.skills[k] || { lvl: 0, max: sp.max, coinCost: sp.coinBase, gemCost: sp.gemBase };
     const maxed = info.lvl >= info.max;
@@ -792,7 +936,7 @@ function renderLab() {
       <div class="row"><span class="nm">${sp.icon} ${esc(sp.name)}</span><span class="lv">${info.lvl ? 'Lv ' + info.lvl + '/' + info.max : 'LOCKED'}</span></div>
       <div class="ds">${esc(sp.desc)}</div>
       <button class="lab-sk-buy" data-k="${k}" ${canBuy ? '' : 'disabled'}>${maxed ? 'MAXED' : `${info.lvl ? 'Upgrade' : 'Unlock'} · 💰${fmt(info.coinCost)} + ☄️${info.gemCost}`}</button>
-      ${info.lvl > 0 && !eq ? `<button class="equip-btn lab-sk-eq" data-k="${k}">Equip [R]</button>` : ''}
+      ${info.lvl > 0 && !eq ? `<button class="equip-btn lab-sk-eq" data-k="${k}">Equip [Q]</button>` : ''}
     </div>`;
   }
   html += `<div class="lab-sec">🤖 Companion Hover-Drones</div>`;
@@ -893,9 +1037,12 @@ function renderPeople() {
 
 function openStation(kind) {
   if (cine) return;
-  activeStation = kind; walkTarget = null; mouseFire = false; keys = {};
+  activeStation = kind; walkTarget = null; mouseFire = false; ads = false; keys = {};
+  if (pauseOpen) closePause(false);
+  releasePointerLock();
   $('prompt').classList.add('hidden');
   if ($('questBox')) $('questBox').classList.add('hidden');
+  updateLockHint();
   for (const t of ['tab-up', 'tab-guns', 'tab-lab', 'tab-team', 'tab-info']) $(t).classList.add('hidden');
   if ($('stCoins') && you) $('stCoins').textContent = fmt(you.coins);
   if ($('stGems') && you) $('stGems').textContent = fmt(you.gems || 0);
@@ -913,7 +1060,7 @@ function openStation(kind) {
   } else if (kind === 'lab') {
     $('stTitle').textContent = "🧪 Dr. Sprout's Tech Lab";
     $('npcAvatar').textContent = '🧪'; $('npcName').textContent = 'Dr. Sprout';
-    $('npcLine').textContent = '"Bring me ☄️ Meteor Gems from buried chests, quests & bosses! Unlock [R] Car Skills, Hover-Drones, Field Turrets & Cosmetics!"';
+    $('npcLine').textContent = '"Bring me ☄️ Meteor Gems from buried chests, quests & bosses! Unlock [Q] Car Skills, Hover-Drones, Field Turrets & Cosmetics!"';
     $('tab-lab').classList.remove('hidden'); renderLab();
   } else if (kind === 'hq') {
     $('stTitle').textContent = "🤝 Mayor Flora's Co-op HQ";
@@ -936,7 +1083,7 @@ function openStation(kind) {
     $('npcAvatar').textContent = '☄️'; $('npcName').textContent = 'Valley Chronicle';
     $('npcLine').textContent = '"When the Meteor-Gro silo burst, cosmic turf & 4 legendary Bosses seized the valley..."';
     $('tab-info').innerHTML = `
-      <p class="lore-para">Mow continuously to trigger <b>🔥 Fever Overdrive</b>, uncover buried <b>Treasure Chests &amp; ☄️ Meteor Gems</b>, unlock <b>[R] Skills &amp; Hover-Drones</b> at Dr. Sprout's Tech Lab, and defeat all 4 Act Bosses together!</p>
+      <p class="lore-para">Mow continuously to trigger <b>🔥 Fever Overdrive</b>, uncover buried <b>Treasure Chests &amp; ☄️ Meteor Gems</b>, unlock <b>[Q] Skills &amp; Hover-Drones</b> at Dr. Sprout's Tech Lab, and defeat all 4 Act Bosses together!</p>
       <div class="item"><button id="loreReplayBtn" class="action-green">🎬 Replay Intro Cutscene</button></div>`;
     $('tab-info').classList.remove('hidden');
     $('loreReplayBtn').addEventListener('click', () => { closeStation(); startIntroCutscene(); });
@@ -944,7 +1091,7 @@ function openStation(kind) {
   $('stationModal').classList.remove('hidden');
   sfx('blip');
 }
-function closeStation() { if (!activeStation) return; activeStation = null; $('stationModal').classList.add('hidden'); if ($('questBox')) $('questBox').classList.remove('hidden'); }
+function closeStation() { if (!activeStation) return; activeStation = null; $('stationModal').classList.add('hidden'); if ($('questBox')) $('questBox').classList.remove('hidden'); updateLockHint(); }
 
 function addChat(name, color, msg) {
   const log = $('chatLog'), d = document.createElement('div');
@@ -966,6 +1113,7 @@ function winCelebration() {
 
 // share
 $('shareBtn').addEventListener('click', () => {
+  releasePointerLock();
   const local = ['localhost', '127.0.0.1', '::1'].includes(location.hostname);
   const base = local && lan.length ? lan[0] + '/' : location.origin + location.pathname;
   $('shareLink').value = base + '?room=' + room;
@@ -984,8 +1132,8 @@ $('closeShare').addEventListener('click', () => $('shareModal').classList.add('h
 // ================= mount / dismount / gunner / horn / whistle =================
 function sendPosNow() {
   if (!me) return;
-  send({ t: 'pos', x: me.x, y: me.y, a: me.a, mounted: me.mounted, mx: me.mx, my: me.my, ma: me.ma, boost: me.boost });
-  sentPos = `${me.x | 0},${me.y | 0},${me.a.toFixed(2)},${me.mounted ? 1 : 0},${me.mx | 0},${me.my | 0},${me.boost ? 1 : 0}`;
+  send({ t: 'pos', x: me.x, y: me.y, a: me.a, mounted: me.mounted, mx: me.mx, my: me.my, ma: me.ma, boost: me.boost, jy: me.jy || 0 });
+  sentPos = `${me.x | 0},${me.y | 0},${me.a.toFixed(2)},${me.mounted ? 1 : 0},${me.mx | 0},${me.my | 0},${me.boost ? 1 : 0},${(me.jy || 0).toFixed(2)}`;
   lastPosSend = performance.now();
 }
 function toggleMount(openAfter = null) {
@@ -999,14 +1147,16 @@ function toggleMount(openAfter = null) {
       const tx = me.mx + Math.cos(perp) * d, ty = me.my + Math.sin(perp) * d;
       if (canMove(tx, ty, 0.42)) { px = tx; py = ty; break; }
     }
-    me.x = px; me.y = py; me.vx = 0; me.vy = 0; me.mounted = false; me.sitting = false; me.boost = false;
+    me.x = px; me.y = py; me.vx = 0; me.vy = 0; me.mounted = false; me.sitting = false; me.boost = false; me.jy = 0; me.jvy = 0; me.grounded = true;
+    fpYaw = me.ma; fpPitch = -0.04;
     walkTarget = null; sfx('step'); updateMountBtn(); renderStats(); sendPosNow();
     if (openAfter) openStation(openAfter);
   } else {
     const distTiles = Math.hypot(me.x - me.mx, me.y - me.my) / C;
-    if (distTiles <= 3.3) {
-      closeStation(); me.sitting = false; me.mounted = true;
+    if (distTiles <= 3.8) {
+      closeStation(); me.sitting = false; me.mounted = true; me.jy = 0; me.jvy = 0; me.grounded = true;
       me.x = me.mx; me.y = me.my; me.a = me.ma; me.vx = 0; me.vy = 0;
+      fpYaw = me.ma; fpPitch = -0.05;
       walkTarget = null; sfx('rev'); updateMountBtn(); renderStats(); sendPosNow();
     } else showBanner('Walk to your car 🚜 or press [H] to whistle it over!', 2500);
   }
@@ -1052,7 +1202,7 @@ function toggleBenchSit() {
 
 // Audio is handled by ./audio.js (adaptive BGM + layered SFX + engine loop)
 
-// ================= input =================
+// ================= input (Full PC FPS Pointer-Lock + Chase/Iso Fallback) =================
 const chatFocused = () => document.activeElement === $('chatIn');
 addEventListener('keydown', e => {
   initAudio();
@@ -1064,15 +1214,24 @@ addEventListener('keydown', e => {
   }
   if (e.key === 'Enter') {
     if (chatFocused()) { const v = $('chatIn').value.trim(); if (v) send({ t: 'chat', m: v }); $('chatIn').value = ''; $('chatIn').blur(); }
-    else if (!activeStation && document.activeElement.tagName !== 'INPUT') { $('chatIn').focus(); e.preventDefault(); }
+    else if (!activeStation && !pauseOpen && document.activeElement.tagName !== 'INPUT') { releasePointerLock(); $('chatIn').focus(); e.preventDefault(); }
     return;
   }
-  if (e.key === 'Escape') { $('chatIn').blur(); $('shareModal').classList.add('hidden'); $('crewDrawer').classList.add('hidden'); closeStation(); return; }
-  if (chatFocused() || document.activeElement.tagName === 'INPUT') return;
+  if (e.key === 'Escape') {
+    if (chatFocused()) { $('chatIn').blur(); return; }
+    if (!$('shareModal').classList.contains('hidden')) { $('shareModal').classList.add('hidden'); return; }
+    if (!$('crewDrawer').classList.contains('hidden')) { $('crewDrawer').classList.add('hidden'); return; }
+    if (activeStation) { closeStation(); return; }
+    if (pauseOpen) { closePause(false); return; }
+    openPause();
+    return;
+  }
+  if (pauseOpen || chatFocused() || document.activeElement.tagName === 'INPUT') return;
   if (e.code === 'KeyV' && !e.repeat) { toggleCamMode(); return; }
   if (e.code === 'KeyL' && !e.repeat) { cycleSkyPref(); return; }
   if (e.code === 'KeyM' && !e.repeat) { setMusicEnabled(!isMusicEnabled()); updateAudioBtns(); return; }
-  if (e.code === 'KeyR' && !e.repeat) { triggerActiveSkill(); return; }
+  if (e.code === 'KeyR' && !e.repeat) { startReload(); return; }
+  if (e.code === 'KeyQ' && !e.repeat) { if (camMode === 0) { triggerActiveSkill(); return; } }
   if (e.code === 'KeyT' && !e.repeat) { quickDeployTurret(); return; }
   if (e.code === 'KeyF' && !e.repeat) { if (!activeStation) toggleMount(); return; }
   if (e.code === 'KeyG' && !e.repeat) { tryGunnerSeat(); return; }
@@ -1083,23 +1242,39 @@ addEventListener('keydown', e => {
   }
   if (/^Digit[1-8]$/.test(e.code) && you) {
     const k = WPK[+e.code[5] - 1];
-    if (k && you.guns[k] && you.guns[k].lvl > 0) { send({ t: 'equip', k }); sfx('blip'); }
+    if (k && you.guns[k] && you.guns[k].lvl > 0) equipWeaponLocal(k);
     return;
   }
   if (activeStation) return;
+  if (e.code === 'Space' && !e.repeat && me && !me.mounted && !me.riding && !me.sitting && me.grounded) {
+    me.jvy = 8.4; me.grounded = false; sfx('jump'); e.preventDefault();
+  }
   keys[e.code] = true;
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
-addEventListener('blur', () => { keys = {}; mouseFire = false; orbitDrag = null; });
+addEventListener('blur', () => { keys = {}; mouseFire = false; ads = false; orbitDrag = null; });
 
 cv.addEventListener('contextmenu', e => e.preventDefault());
 cv.addEventListener('pointerdown', e => {
   initAudio();
   mouseClient = { x: e.clientX, y: e.clientY };
-  if (!joined || cine || activeStation) return;
+  if (!joined || cine || activeStation || pauseOpen) return;
   if (document.activeElement && document.activeElement.tagName === 'INPUT') document.activeElement.blur();
-  if (e.button === 2) { orbitDrag = { x: e.clientX, id: e.pointerId }; cv.setPointerCapture(e.pointerId); return; }
+
+  if (camMode === 0) {
+    if (e.button === 2) {
+      ads = true; renderAmmo();
+      if (!pointerLocked) { orbitDrag = { x: e.clientX, y: e.clientY, id: e.pointerId }; try { cv.setPointerCapture(e.pointerId); } catch {} }
+      return;
+    }
+    if (!pointerLocked) requestLock();
+    mouseFire = true;
+    tryFireWeapon();
+    return;
+  }
+
+  if (e.button === 2) { orbitDrag = { x: e.clientX, y: e.clientY, id: e.pointerId }; try { cv.setPointerCapture(e.pointerId); } catch {} return; }
   ndc.x = (e.clientX / innerWidth) * 2 - 1; ndc.y = -(e.clientY / innerHeight) * 2 + 1;
   raycaster.setFromCamera(ndc, camera);
   const clicked = pickClickableLandmark(raycaster);
@@ -1114,62 +1289,142 @@ cv.addEventListener('pointerdown', e => {
 });
 cv.addEventListener('pointerenter', () => { pointerOverCanvas = true; });
 cv.addEventListener('pointerleave', () => { pointerOverCanvas = false; });
+addEventListener('mousemove', e => {
+  if (!joined || cine || activeStation || pauseOpen) return;
+  if (pointerLocked && camMode === 0) {
+    const mx = clamp(e.movementX || 0, -140, 140), my = clamp(e.movementY || 0, -140, 140);
+    const sens = 0.0022 * fpSens * (ads ? 0.58 : 1.0);
+    fpYaw += mx * sens;
+    fpPitch = clamp(fpPitch - my * sens * (fpInvertY ? -1 : 1), -1.32, 1.32);
+    fpSwayX = clamp(fpSwayX - mx * 0.00055, -0.06, 0.06);
+    fpSwayY = clamp(fpSwayY + my * 0.00055, -0.045, 0.045);
+  }
+});
 cv.addEventListener('pointermove', e => {
   pointerOverCanvas = true;
   mouseClient = { x: e.clientX, y: e.clientY };
   if (orbitDrag && orbitDrag.id === e.pointerId) {
-    const dx = e.clientX - orbitDrag.x; orbitDrag.x = e.clientX;
-    if (camMode === 0) camYaw += dx * 0.008; else chaseYaw += dx * 0.008;
+    const dx = e.clientX - orbitDrag.x, dy = e.clientY - (orbitDrag.y || e.clientY);
+    orbitDrag.x = e.clientX; orbitDrag.y = e.clientY;
+    if (camMode === 0) {
+      fpYaw += dx * 0.005 * fpSens;
+      fpPitch = clamp(fpPitch - dy * 0.004 * fpSens * (fpInvertY ? -1 : 1), -1.32, 1.32);
+    } else if (camMode === 2) camYaw += dx * 0.008;
+    else chaseYaw += dx * 0.008;
   }
 });
 const endPtr = e => {
-  mouseFire = false;
+  if (e.button === 0 || e.type === 'pointercancel') mouseFire = false;
+  if (e.button === 2 || e.type === 'pointercancel') { ads = false; renderAmmo(); }
   if (orbitDrag && orbitDrag.id === e.pointerId) orbitDrag = null;
 };
 cv.addEventListener('pointerup', endPtr);
 cv.addEventListener('pointercancel', endPtr);
 cv.addEventListener('wheel', e => {
-  if (!joined || cine || activeStation) return;
-  e.preventDefault(); camDist = clamp(camDist + e.deltaY * 0.02, 10, 42);
+  if (!joined || cine || activeStation || pauseOpen) return;
+  e.preventDefault();
+  if (camMode === 0) cycleWeapon(e.deltaY > 0 ? 1 : -1);
+  else camDist = clamp(camDist + e.deltaY * 0.02, 10, 42);
 }, { passive: false });
 
+function enemyHeadSphere(en) {
+  if (en.type === 'thief') return { y: 1.50, r: 0.48 };
+  if (en.type === 'alien' || en.type === 'nightstalker') return { y: 1.62, r: 0.56 };
+  if (en.type === 'ufo') return { y: 4.15, r: 1.15 };
+  if (en.type === 'boss_bandit') return { y: 2.95, r: 1.35 };
+  if (en.type === 'boss_goliath') return { y: 3.15, r: 1.15 };
+  if (en.type === 'boss_dread') return { y: 5.05, r: 1.95 };
+  if (en.type === 'boss_leviathan') return { y: 4.55, r: 1.55 };
+  if (en.type === 'pylon') return { y: 3.1, r: 0.85 };
+  if (en.type === 'convoy') return { y: 2.1, r: 1.15 };
+  return null;
+}
+
+function castAimRay() {
+  if (camMode === 0) { ndc.x = 0; ndc.y = 0; }
+  else { ndc.x = (mouseClient.x / innerWidth) * 2 - 1; ndc.y = -(mouseClient.y / innerHeight) * 2 + 1; }
+  raycaster.setFromCamera(ndc, camera);
+  let target = null, bestD = Infinity, hitHead = false, bestEn = null;
+  const hit = new THREE.Vector3();
+  for (const en of enemies.values()) {
+    const hs = enemyHeadSphere(en);
+    if (hs && raycaster.ray.intersectSphere(new THREE.Sphere(tmpVec.set(en.x, hs.y, en.z), hs.r), hit)) {
+      const d = raycaster.ray.origin.distanceToSquared(hit);
+      if (d < bestD) { bestD = d; target = { tx: en.x, ty: hs.y, tz: en.z }; hitHead = true; bestEn = en; }
+    }
+    const ey = (en.type === 'ufo' || en.type === 'boss_dread') ? 3.8 : en.isBoss ? 1.8 : 1.0;
+    const rad = en.isBoss ? 2.8 : (en.type === 'ufo' || en.type === 'convoy') ? 2.1 : 1.15;
+    if (raycaster.ray.intersectSphere(new THREE.Sphere(tmpVec.set(en.x, ey, en.z), rad), hit)) {
+      const d = raycaster.ray.origin.distanceToSquared(hit);
+      if (d < bestD) { bestD = d; target = { tx: en.x, ty: hit.y, tz: en.z }; hitHead = false; bestEn = en; }
+    }
+  }
+  return { target, hitHead, bestEn };
+}
+
 function tryFireWeapon() {
-  if (!joined || !you || !me || cine || activeStation) return;
+  if (!joined || !you || !me || cine || activeStation || pauseOpen) return;
   const w = cfg.weapons[you.gun]; if (!w) return;
+  if (reloadState) return;
+  if (getAmmo(you.gun) <= 0) { sfx('empty'); startReload(); return; }
   const now = performance.now();
   const cd = (you.buff && (you.buff.kind === 'rapid' || you.buff.kind === 'super')) ? w.cd * 0.5 : w.cd;
   if (now - lastShotClient < cd) return;
   lastShotClient = now;
 
-  // Aim raycast with gentle aim-assist toward enemies & Bosses (including hovering UFOs!)
-  ndc.x = (mouseClient.x / innerWidth) * 2 - 1;
-  ndc.y = -(mouseClient.y / innerHeight) * 2 + 1;
-  raycaster.setFromCamera(ndc, camera);
-  let target = null, bestD = Infinity;
-  const aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.0);
-  for (const en of enemies.values()) {
-    const ey = (en.type === 'ufo' || en.type === 'boss_dread') ? 3.8 : en.isBoss ? 1.8 : 1.0;
-    const rad = en.isBoss ? 3.2 : (en.type === 'ufo' || en.type === 'convoy') ? 2.4 : 1.5;
-    const sp = new THREE.Sphere(new THREE.Vector3(en.x, ey, en.z), rad);
-    const hit = new THREE.Vector3();
-    if (raycaster.ray.intersectSphere(sp, hit)) {
-      const d = raycaster.ray.origin.distanceToSquared(hit);
-      if (d < bestD) { bestD = d; target = { tx: en.x, ty: ey, tz: en.z }; }
+  magAmmo[you.gun] = Math.max(0, getAmmo(you.gun) - 1);
+  if (magAmmo[you.gun] === 0) autoReloadTimer = 0.22;
+  renderAmmo();
+
+  let { target } = castAimRay();
+  if (!target) {
+    if (camMode === 0) {
+      const groundHit = raycaster.ray.intersectPlane(groundPlane, hitPt);
+      const farPt = raycaster.ray.at(60, new THREE.Vector3());
+      if (groundHit && raycaster.ray.origin.distanceTo(groundHit) < 60) {
+        target = { tx: groundHit.x, ty: Math.max(0.4, groundHit.y), tz: groundHit.z };
+      } else {
+        target = { tx: farPt.x, ty: Math.max(0.2, farPt.y), tz: farPt.z };
+      }
+    } else {
+      const aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.0);
+      if (raycaster.ray.intersectPlane(aimPlane, hitPt)) target = { tx: hitPt.x, ty: 1.0, tz: hitPt.z };
+      else target = { tx: me.x / C + Math.cos(me.a) * 12, ty: 1.0, tz: me.y / C + Math.sin(me.a) * 12 };
     }
   }
-  if (!target && raycaster.ray.intersectPlane(aimPlane, hitPt)) {
-    target = { tx: hitPt.x, ty: 1.0, tz: hitPt.z };
-  }
-  if (!target) {
-    target = { tx: me.x / C + Math.cos(me.a) * 12, ty: 1.0, tz: me.y / C + Math.sin(me.a) * 12 };
-  }
-  const ox = me.x / C, oz = me.y / C, oy = me.mounted ? 1.55 : 1.15;
+
+  const ox = me.x / C, oz = me.y / C;
+  const oy = me.riding ? 1.82 : (me.mounted ? 1.46 : 1.46 + (me.jy || 0));
   const aimAng = Math.atan2(target.tz - oz, target.tx - ox);
-  if (!me.mounted && (me.riding || Math.hypot(me.vx, me.vy) < 18)) me.a = aimAng;
-  triggerMuzzleFlash(ox + Math.cos(aimAng) * 0.9, oy, oz + Math.sin(aimAng) * 0.9, you.gun);
+  if (camMode !== 0 && !me.mounted && (me.riding || Math.hypot(me.vx, me.vy) < 18)) me.a = aimAng;
+
+  // Muzzle flash (3D FP barrel flash OR cockpit fender flash — hide giant 3rd-person world orb in FPS!)
+  const cols = { pistol: 0xffe066, shotgun: 0xff9f1c, rifle: 0x38bdf8, plasma: 0x52ff7a, flamer: 0xff5500, cryo: 0x67e8f9, railgun: 0xc084fc, rocket: 0xff3b30 };
+  const fHex = cols[you.gun] || 0xffe066;
+  if (camMode === 0 && !me.mounted && fpHands) {
+    fpHands.fpFlashMat.color.setHex(fHex).multiplyScalar(2.0);
+    fpHands.fpFlash.visible = true;
+    fpHands.fpFlash.rotation.set(Math.random() * 6, Math.random() * 6, 0);
+    fpHands.flashT = 0.055;
+    muzzleLight.color.setHex(fHex); muzzleLight.position.set(ox + Math.cos(aimAng) * 0.9, oy, oz + Math.sin(aimAng) * 0.9);
+    muzzleLight.intensity = 22; muzzleFlashMesh.visible = false; muzzleFlashT = 0.06;
+  } else if (camMode === 0 && me.mounted && cockpit) {
+    cockpit.cockFlashMat.color.setHex(fHex).multiplyScalar(2.0);
+    cockpit.cockFlash.visible = true;
+    cockpit.cockFlash.rotation.set(Math.random() * 6, Math.random() * 6, 0);
+    cockpit.flashT = 0.06; cockpit.recoil = 1.0;
+    muzzleLight.color.setHex(fHex); muzzleLight.position.set(ox + Math.cos(aimAng) * 1.4, oy, oz + Math.sin(aimAng) * 1.4);
+    muzzleLight.intensity = 24; muzzleFlashMesh.visible = false; muzzleFlashT = 0.06;
+  } else {
+    triggerMuzzleFlash(ox + Math.cos(aimAng) * 1.1, oy, oz + Math.sin(aimAng) * 1.1, you.gun);
+  }
+
   const kick = you.gun === 'rocket' ? 0.28 : (you.gun === 'plasma' || you.gun === 'railgun') ? 0.22 : (you.gun === 'shotgun' || you.gun === 'flamer') ? 0.14 : 0.05;
-  camShake = Math.max(camShake, kick);
-  send({ t: 'shoot', tx: target.tx, ty: target.ty, tz: target.tz });
+  camShake = Math.max(camShake, kick * (camMode === 0 ? 0.65 : 1.0));
+  fpRecoil = Math.min(1.0, fpRecoil + (you.gun === 'shotgun' || you.gun === 'rocket' || you.gun === 'railgun' ? 0.85 : you.gun === 'rifle' || you.gun === 'flamer' ? 0.34 : 0.55));
+  fpRecoilPitch = Math.min(0.14, fpRecoilPitch + kick * (ads ? 0.16 : 0.28));
+
+  send({ t: 'shoot', tx: target.tx, ty: target.ty, tz: target.tz, oy, ads: adsBlend > 0.5 });
   sfx(you.gun || 'pistol');
 }
 
@@ -1185,8 +1440,9 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x84d2ff);
 scene.fog = new THREE.Fog(0xa6e3ff, 64, 185);
-const camera = new THREE.PerspectiveCamera(48, innerWidth / innerHeight, 0.2, 520);
+const camera = new THREE.PerspectiveCamera(fpFov, innerWidth / innerHeight, 0.04, 520);
 camera.position.set(W / 2, 18, H / 2 + 22);
+scene.add(camera);
 const hemi = new THREE.HemisphereLight(0xe8f7ff, 0x4b7032, 1.15);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff4d4, 2.45);
@@ -1661,12 +1917,21 @@ function rebuildWorldIfNeeded(force) { const U = unlocked(), F = fert(); if (for
 function clearOtherPlayers() { for (const o of others.values()) { if (o.mower) disposeObj3D(o.mower.group); if (o.char) disposeObj3D(o.char.group); } }
 function ensureMyActors() {
   const ht = (you && you.hat) || 'cap';
-  if (myMower && myChar) { updateVehicleIdentity(myMower, myColor, myName); updateCharIdentity(myChar, myColor, myName); setCharGun(myChar, you ? you.gun : 'pistol'); setCharHat(myChar, ht); setCharHat(myMower.driverGroup, ht); return; }
+  const gun = (you && you.gun) || 'pistol';
+  if (myMower && myChar) {
+    updateVehicleIdentity(myMower, myColor, myName); updateCharIdentity(myChar, myColor, myName);
+    setCharGun(myChar, gun); setCharHat(myChar, ht); setCharHat(myMower.driverGroup, ht);
+    if (fpHands) { fpHands.sleeveMat.color.set(myColor); setFPGun(fpHands, gun); }
+    if (cockpit) { cockpit.bodyMat.color.set(myColor); setCockpitGun(cockpit, gun); }
+    return;
+  }
   myMower = createVehicle3D(myColor, myName, true); setCharHat(myMower.driverGroup, ht); scene.add(myMower.group);
   parkedTag = makeLabelSprite('🚗 Your Car', 'rgba(20,30,14,0.85)', '#ffd60a', 22, 14, 0.48);
   parkedTag.position.set(0, 2.55, 0); parkedTag.visible = false; myMower.group.add(parkedTag);
-  myChar = createCharacter3D(myColor, myName, { hasTag: true, hat: ht, backpack: true, gun: you ? you.gun : 'pistol', tagFg: '#ffffff' });
+  myChar = createCharacter3D(myColor, myName, { hasTag: true, hat: ht, backpack: true, gun, tagFg: '#ffffff' });
   myChar.group.visible = false; scene.add(myChar.group);
+  fpHands = createFirstPersonHands3D(myColor); setFPGun(fpHands, gun); fpHands.root.visible = false; camera.add(fpHands.root);
+  cockpit = createCockpit3D(myColor); setCockpitGun(cockpit, gun); cockpit.group.visible = false; scene.add(cockpit.group);
   const aGeo = new THREE.ConeGeometry(0.42, 0.95, 8); aGeo.rotateZ(-Math.PI / 2);
   bagArrow = new THREE.Mesh(aGeo, new THREE.MeshStandardMaterial({ color: 0xffd60a, emissive: 0xff9f1c, emissiveIntensity: 0.55 })); bagArrow.visible = false; scene.add(bagArrow);
 }
@@ -1783,8 +2048,9 @@ function tickParticles(dt) {
 
 // ================= Story Cutscene Director =================
 function playCutscene(shots, onDone) {
-  closeStation(); $('prompt').classList.add('hidden'); $('hud').classList.add('hidden'); $('cinema').classList.remove('hidden');
-  mouseFire = false; walkTarget = null; keys = {}; cine = { shots, idx: 0, t: 0, shown: 0, onDone }; showShot(0);
+  closeStation(); if (pauseOpen) closePause(false); releasePointerLock();
+  $('prompt').classList.add('hidden'); $('hud').classList.add('hidden'); $('cinema').classList.remove('hidden');
+  mouseFire = false; ads = false; walkTarget = null; keys = {}; cine = { shots, idx: 0, t: 0, shown: 0, onDone }; showShot(0);
 }
 function showShot(i) {
   if (!cine || i >= cine.shots.length) { endCutscene(); return; }
@@ -1793,7 +2059,7 @@ function showShot(i) {
   $('cineNext').textContent = i === cine.shots.length - 1 ? 'Play ▶ [Space]' : 'Next ▶ [Space]';
 }
 function advanceCutscene() { if (!cine) return; const s = cine.shots[cine.idx]; if (cine.shown < s.text.length) { cine.shown = s.text.length; $('cineText').textContent = s.text; return; } showShot(cine.idx + 1); }
-function endCutscene() { if (!cine) return; const cb = cine.onDone; cine = null; $('cinema').classList.add('hidden'); if (joined) $('hud').classList.remove('hidden'); if (cb) cb(); }
+function endCutscene() { if (!cine) return; const cb = cine.onDone; cine = null; $('cinema').classList.add('hidden'); if (joined) $('hud').classList.remove('hidden'); updateLockHint(); if (cb) cb(); }
 function tickCutscene(dt) {
   if (!cine) return;
   const s = cine.shots[cine.idx]; cine.t += dt;
@@ -1835,31 +2101,57 @@ function resize() {
 }
 addEventListener('resize', resize); resize();
 
-// ================= proximity prompt =================
+// ================= proximity & FPS look-at interaction =================
 function getNearestInteraction() {
-  if (!me || cine || activeStation) return null;
+  if (!me || cine || activeStation || pauseOpen) return null;
   if (me.riding) return { key: 'G', txt: 'Exit Co-op Gunner Seat', run: () => tryGunnerSeat() };
   const px = me.x / C, pz = me.y / C;
   const cands = [];
-  const check = (key, txt, ix, iz, range, run) => { const d = Math.hypot(px - ix, pz - iz); if (d <= range) cands.push({ key, txt, d, run }); };
-  check(me.mounted ? 'F' : 'E', me.mounted ? "Park & Hop Off · Gus's Car Shop" : "Old Gus — Car Upgrades", 61.1, 48.6, 3.1, () => { if (me.mounted) toggleMount('garage'); else openStation('garage'); });
-  check(me.mounted ? 'F' : 'E', me.mounted ? "Park & Hop Off · Sgt. Rex's Armory" : "Sgt. Rex — Buy & Upgrade Guns", 60.8, 44.5, 3.1, () => { if (me.mounted) toggleMount('armory'); else openStation('armory'); });
-  check(me.mounted ? 'F' : 'E', me.mounted ? "Hop Off · Co-op HQ" : "Mayor Flora — Co-op HQ", 66.8, 48.6, 3.1, () => { if (me.mounted) toggleMount('hq'); else openStation('hq'); });
-  check(me.mounted ? 'F' : 'E', me.mounted ? "Hop Off · Dr. Sprout's Tech Lab" : "Dr. Sprout — Skills, Drones & Lab", 67.2, 44.6, 3.1, () => { if (me.mounted) toggleMount('lab'); else openStation('lab'); });
+  const check = (key, txt, ix, iz, range, run, id = null) => { const d = Math.hypot(px - ix, pz - iz); if (d <= range) cands.push({ key, txt, d, run, id }); };
+  check(me.mounted ? 'F' : 'E', me.mounted ? "Park & Hop Off · Gus's Car Shop" : "Old Gus — Car Upgrades", 61.1, 48.6, 3.4, () => { if (me.mounted) toggleMount('garage'); else openStation('garage'); }, 'garage');
+  check(me.mounted ? 'F' : 'E', me.mounted ? "Park & Hop Off · Sgt. Rex's Armory" : "Sgt. Rex — Buy & Upgrade Guns", 60.8, 44.5, 3.4, () => { if (me.mounted) toggleMount('armory'); else openStation('armory'); }, 'armory');
+  check(me.mounted ? 'F' : 'E', me.mounted ? "Hop Off · Co-op HQ" : "Mayor Flora — Co-op HQ", 66.8, 48.6, 3.4, () => { if (me.mounted) toggleMount('hq'); else openStation('hq'); }, 'hq');
+  check(me.mounted ? 'F' : 'E', me.mounted ? "Hop Off · Dr. Sprout's Tech Lab" : "Dr. Sprout — Skills, Drones & Lab", 67.2, 44.6, 3.4, () => { if (me.mounted) toggleMount('lab'); else openStation('lab'); }, 'lab');
   if (!me.mounted) {
-    check('E', localBag > 0 ? `Barnaby & Sell (${localBag} clips)` : 'Barnaby — Sell Silo', 62.2, 46.8, 2.8, () => openStation('barnaby'));
-    check('E', me.sitting ? 'Stand Up' : 'Sit & Rest on Bench', 69.1, 51.8, 2.2, () => toggleBenchSit());
-    check('F', 'Climb Into Your Car', me.mx / C, me.my / C, 3.2, () => toggleMount());
-    for (const [id, o] of others) check('G', `Ride Gunner Seat (${o.name})`, o.mx / C, o.my / C, 3.8, () => tryGunnerSeat());
+    check('E', localBag > 0 ? `Barnaby & Sell (${localBag} clips)` : 'Barnaby — Sell Silo', 62.2, 46.8, 3.1, () => openStation('barnaby'), 'barnaby');
+    check('E', me.sitting ? 'Stand Up' : 'Sit & Rest on Bench', 69.1, 51.8, 2.5, () => toggleBenchSit(), 'bench');
+    check('F', 'Climb Into Your Car', me.mx / C, me.my / C, 3.8, () => toggleMount(), 'mower');
+    for (const [id, o] of others) check('G', `Ride Gunner Seat (${o.name})`, o.mx / C, o.my / C, 4.0, () => tryGunnerSeat());
   }
-  check('E', 'Ring Town Bell', 66.6, 51.8, 2.2, () => send({ t: 'bell' }));
-  check('E', 'Read Story Plaque', 64.75, 52.3, 2.3, () => openStation('lore'));
+  check('E', 'Ring Town Bell', 66.6, 51.8, 2.5, () => send({ t: 'bell' }), 'bell');
+  check('E', 'Read Story Plaque', 64.75, 52.3, 2.6, () => openStation('lore'), 'plaque');
+  // In First-Person, prioritize whichever interactable the player is directly looking at!
+  if (camMode === 0 && cands.length > 1) {
+    ndc.x = 0; ndc.y = 0; raycaster.setFromCamera(ndc, camera);
+    const lookHit = pickClickableLandmark(raycaster);
+    if (lookHit) {
+      const m = cands.find(c => c.id === lookHit.id);
+      if (m) return m;
+    }
+  }
   cands.sort((a, b) => a.d - b.d); return cands[0] || null;
 }
 
 // ================= gameplay update =================
 function update(dt) {
   const st = you.stats, U = unlocked(), F = fert(), now = serverNow(), ts = performance.now();
+
+  if (hitmarker.t > 0) hitmarker.t = Math.max(0, hitmarker.t - dt);
+
+  // Reload timer progression
+  if (reloadState) {
+    const pct = clamp((ts - reloadState.start) / reloadState.dur, 0, 1);
+    if ($('reloadBar')) $('reloadBar').style.width = (pct * 100) + '%';
+    if (pct >= 1) {
+      magAmmo[reloadState.gun] = getWeaponMag(reloadState.gun);
+      reloadState = null;
+      sfx('reloadEnd');
+      renderAmmo();
+    }
+  } else if (autoReloadTimer > 0) {
+    autoReloadTimer -= dt;
+    if (autoReloadTimer <= 0 && getAmmo(you.gun) <= 0) startReload();
+  }
 
   if (activeStation) {
     let cx, cy, cz, lx, ly, lz;
@@ -1873,32 +2165,101 @@ function update(dt) {
     camera.position.lerp(tmpVec.set(cx, cy, cz), cf);
     camTarget.lerp(tmpFwd.set(lx, ly, lz), cf);
     camera.lookAt(camTarget);
+    if (Math.abs(camera.fov - 48) > 0.1) { camera.fov = lerp(camera.fov, 48, cf); camera.updateProjectionMatrix(); }
     sun.position.set(lx + sunOff[0], sunOff[1], lz + sunOff[2]); sun.target.position.set(lx, 0, lz); sun.target.updateMatrixWorld();
     setAudioMood({ combat: 0, shop: true, cutscene: false });
     updateEngineAudio(0, false, false, 0);
     carHeadlight.intensity = 0;
+    if (fpHands) fpHands.root.visible = false;
+    if (cockpit) cockpit.group.visible = false;
     syncActorsAndEnemies(dt, st, 0);
     return;
   }
 
-  // Auto-fire while holding left-click or Space
-  if (mouseFire || keys.Space) tryFireWeapon();
+  // Auto-fire while holding left-click (or Space in Iso/Chase)
+  if (!pauseOpen && (mouseFire || (camMode !== 0 && keys.Space))) tryFireWeapon();
 
-  if (keys.KeyQ) { if (camMode === 0) camYaw += dt * 1.9; else chaseYaw += dt * 1.9; }
-  if (keys.KeyE) { if (camMode === 0) camYaw -= dt * 1.9; else chaseYaw -= dt * 1.9; }
+  if (camMode !== 0) {
+    if (keys.KeyQ) { if (camMode === 2) camYaw += dt * 1.9; else chaseYaw += dt * 1.9; }
+    if (keys.KeyE) { if (camMode === 2) camYaw -= dt * 1.9; else chaseYaw -= dt * 1.9; }
+  }
 
-  let mySpd = 0;
+  let mySpd = 0, isSprinting = false;
   if (me.riding) {
     const drv = others.get(me.riding);
     if (drv) {
-      me.x = drv.mx; me.y = drv.my;
-      if (pointerOverCanvas) {
+      me.x = drv.mx; me.y = drv.my; me.jy = 0; me.jvy = 0; me.grounded = true;
+      if (camMode === 0) me.a = fpYaw;
+      else if (pointerOverCanvas) {
         ndc.x = (mouseClient.x / innerWidth) * 2 - 1; ndc.y = -(mouseClient.y / innerHeight) * 2 + 1;
         raycaster.setFromCamera(ndc, camera);
         if (raycaster.ray.intersectPlane(groundPlane, hitPt)) me.a = Math.atan2(hitPt.z - me.y / C, hitPt.x - me.x / C);
       } else me.a = drv.ma;
     } else { me.riding = 0; updateMountBtn(); }
+  } else if (camMode === 0 && me.mounted) {
+    // ---- FIRST-PERSON COCKPIT VEHICLE DRIVING (W/S throttle, A/D steer, Space drift, Shift Nitro!) ----
+    const fwdIn = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
+    const strIn = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+    const drifting = !!keys.Space;
+    const turnRate = (drifting ? 3.45 : 2.55) * (Math.abs(fwdIn) > 0.1 ? 1.0 : 0.85);
+    const turnSign = fwdIn < -0.1 ? -1 : 1;
+    const dAng = strIn * turnSign * turnRate * dt;
+    me.ma += dAng; me.a = me.ma;
+    fpYaw += dAng; // head turns smoothly with vehicle while keeping free look!
+    me.steer = lerp(me.steer || 0, strIn * 0.45, Math.min(1, dt * 12));
+    me.steerVis = lerp(me.steerVis || 0, -strIn * 1.15, Math.min(1, dt * 14));
+    me.boost = fwdIn > 0.1 && (keys.ShiftLeft || keys.ShiftRight);
+    const targetSpd = fwdIn > 0 ? st.speed * (me.boost ? 1.48 : 1.0) : fwdIn < 0 ? -st.speed * 0.62 : 0;
+    const tvx = Math.cos(me.ma) * targetSpd, tvy = Math.sin(me.ma) * targetSpd;
+    const k = Math.min(1, dt * (drifting ? 5.5 : 9.5));
+    me.vx += (tvx - me.vx) * k; me.vy += (tvy - me.vy) * k;
+    const nx = me.x + me.vx * dt, ny = me.y + me.vy * dt;
+    if (canMove(nx, me.y, 0.6)) me.x = nx; else me.vx = 0;
+    if (canMove(me.x, ny, 0.6)) me.y = ny; else me.vy = 0;
+    me.mx = me.x; me.my = me.y;
+    mySpd = Math.hypot(me.vx, me.vy);
+    me.wheelSpin += (mySpd / C) * dt * (fwdIn < 0 ? -1 : 1);
+    me.bladeSpin += dt * 18;
+  } else if (camMode === 0 && !me.mounted) {
+    // ---- FIRST-PERSON ON-FOOT FPS MOVEMENT (WASD strafe, Shift Sprint, Space Jump!) ----
+    const fx = Math.cos(fpYaw), fz = Math.sin(fpYaw);
+    const rx = -fz, rz = fx;
+    let ix = 0, iy = 0;
+    if (keys.KeyW || keys.ArrowUp) { ix += fx; iy += fz; }
+    if (keys.KeyS || keys.ArrowDown) { ix -= fx; iy -= fz; }
+    if (keys.KeyD || keys.ArrowRight) { ix += rx; iy += rz; }
+    if (keys.KeyA || keys.ArrowLeft) { ix -= rx; iy -= rz; }
+    if (Math.abs(ix) + Math.abs(iy) > 0.01) { walkTarget = null; me.sitting = false; }
+    if (me.sitting) { ix = 0; iy = 0; me.vx = 0; me.vy = 0; }
+    const l = Math.hypot(ix, iy); if (l > 1) { ix /= l; iy /= l; }
+    isSprinting = l > 0.1 && !ads && (keys.ShiftLeft || keys.ShiftRight);
+    const moveSpd = isSprinting ? 196 : (ads ? 88 : 136);
+    const k = Math.min(1, dt * (me.grounded ? 15 : 5.5));
+    if (!me.sitting) { me.vx += (ix * moveSpd - me.vx) * k; me.vy += (iy * moveSpd - me.vy) * k; }
+    const nx = me.x + me.vx * dt, ny = me.y + me.vy * dt;
+    if (!me.sitting) {
+      if (canMove(nx, me.y, 0.36)) me.x = nx; else me.vx = 0;
+      if (canMove(me.x, ny, 0.36)) me.y = ny; else me.vy = 0;
+    }
+    // Vertical jump + gravity physics
+    if (!me.grounded || me.jy > 0 || me.jvy > 0) {
+      me.jvy -= 22 * dt;
+      me.jy += me.jvy * dt;
+      if (me.jy <= 0) {
+        if (!me.grounded && me.jvy < -3.0) { landDip = -0.14; sfx('land'); }
+        me.jy = 0; me.jvy = 0; me.grounded = true;
+      }
+    }
+    me.a = fpYaw;
+    mySpd = Math.hypot(me.vx, me.vy);
+    me.walkPhase += (mySpd / C) * dt * 2.2;
+    me.bladeSpin += dt * 1.5;
+    if (me.grounded && mySpd > 30) {
+      stepDist += (mySpd / C) * dt;
+      if (stepDist >= (isSprinting ? 2.15 : 1.75)) { stepDist = 0; sfx('footstep'); }
+    }
   } else {
+    // ---- 3RD-PERSON CHASE & CLASSIC ISOMETRIC MOVEMENT ----
     camera.getWorldDirection(tmpFwd); tmpFwd.y = 0; if (tmpFwd.lengthSq() < 1e-5) tmpFwd.set(0, 0, -1); tmpFwd.normalize();
     tmpRight.set(-tmpFwd.z, 0, tmpFwd.x);
     let kx = 0, kz = 0;
@@ -1934,20 +2295,12 @@ function update(dt) {
     if (mySpd > 20) { me.a += turnDelta * Math.min(1, dt * 12); if (me.mounted) me.ma = me.a; }
   }
 
-  // Target-lock detection for dynamic aiming crosshair
-  lockedEnemy = null;
-  if (pointerOverCanvas && enemies.size) {
-    ndc.x = (mouseClient.x / innerWidth) * 2 - 1; ndc.y = -(mouseClient.y / innerHeight) * 2 + 1;
-    raycaster.setFromCamera(ndc, camera);
-    let bestD = Infinity;
-    for (const en of enemies.values()) {
-      const ey = (en.type === 'ufo' || en.type === 'boss_dread') ? 3.8 : en.isBoss ? 1.8 : 1.0;
-      const rad = en.isBoss ? 3.2 : (en.type === 'ufo' || en.type === 'convoy') ? 2.4 : 1.5;
-      if (raycaster.ray.intersectSphere(new THREE.Sphere(tmpVec.set(en.x, ey, en.z), rad), hitPt)) {
-        const d = raycaster.ray.origin.distanceToSquared(hitPt);
-        if (d < bestD) { bestD = d; lockedEnemy = en; }
-      }
-    }
+  // Target-lock & headshot weakspot detection for dynamic FPS crosshair
+  lockedEnemy = null; lockedHead = false;
+  if ((camMode === 0 || pointerOverCanvas) && enemies.size) {
+    const res = castAimRay();
+    lockedEnemy = res.bestEn;
+    lockedHead = res.hitHead;
   }
 
   // Mowing (only while driving your own car)
@@ -1967,10 +2320,142 @@ function update(dt) {
   }
   if (pending.length && ts - lastCutSend > 100) { send({ t: 'cut', c: pending }); pending = []; lastCutSend = ts; sfx('mow'); renderStats(); }
   if (ts - lastPosSend > 66) {
-    const s = `${me.x | 0},${me.y | 0},${me.a.toFixed(2)},${me.mounted ? 1 : 0},${me.mx | 0},${me.my | 0},${me.boost ? 1 : 0}`;
+    const s = `${me.x | 0},${me.y | 0},${me.a.toFixed(2)},${me.mounted ? 1 : 0},${me.mx | 0},${me.my | 0},${me.boost ? 1 : 0},${(me.jy || 0).toFixed(2)}`;
     if (s !== sentPos) sendPosNow();
   }
   if (me.mounted && pointM(me.x, me.y) < cfg.silo + 0.02 && localBag > 0 && !pending.length && ts - lastSell > 700) { send({ t: 'sell' }); lastSell = ts; }
+
+  // ---- Smooth Camera Positioning (First-Person / Cockpit vs Chase vs Isometric) ----
+  const mx = me.x / C, mz = me.y / C;
+  adsBlend = lerp(adsBlend, (camMode === 0 && ads && !reloadState && !pauseOpen) ? 1 : 0, Math.min(1, dt * 14));
+  fpRecoil = Math.max(0, fpRecoil - dt * 5.2);
+  fpRecoilPitch = lerp(fpRecoilPitch, 0, Math.min(1, dt * 14));
+  fpSwayX = lerp(fpSwayX, 0, Math.min(1, dt * 10));
+  fpSwayY = lerp(fpSwayY, 0, Math.min(1, dt * 10));
+  fpSwapT = Math.max(0, fpSwapT - dt * 4.2);
+  landDip = lerp(landDip, 0, Math.min(1, dt * 12));
+
+  if (camMode === 0) {
+    let eyeX = mx, eyeY = 1.48, eyeZ = mz;
+    if (me.riding) {
+      const drv = others.get(me.riding);
+      if (drv) { eyeX = drv.mx / C - Math.cos(drv.ma) * 0.95; eyeZ = drv.my / C - Math.sin(drv.ma) * 0.95; eyeY = 2.02; }
+    } else if (me.mounted) {
+      const rumble = Math.sin(T * 36) * 0.012 * clamp(mySpd / 120, 0.2, 1.4);
+      eyeX = mx - Math.cos(me.ma) * 0.36;
+      eyeZ = mz - Math.sin(me.ma) * 0.36;
+      eyeY = 1.54 + rumble;
+    } else {
+      const moveNorm = clamp(mySpd / 140, 0, 1.4);
+      if (me.grounded && moveNorm > 0.1) fpBobPhase += dt * (isSprinting ? 13.5 : 9.5);
+      const bobY = me.grounded ? Math.sin(fpBobPhase * 2) * 0.042 * moveNorm * (1 - adsBlend * 0.7) : 0;
+      eyeY = (me.sitting ? 1.15 : 1.48) + (me.jy || 0) + bobY + landDip;
+    }
+    camera.position.set(eyeX, eyeY, eyeZ);
+    const effPitch = clamp(fpPitch + fpRecoilPitch, -1.38, 1.38);
+    const cp = Math.cos(effPitch);
+    camTarget.set(eyeX + Math.cos(fpYaw) * cp * 10, eyeY + Math.sin(effPitch) * 10, eyeZ + Math.sin(fpYaw) * cp * 10);
+    const baseFov = fpFov + (me.mounted && me.boost ? 9 : isSprinting ? 6 : 0);
+    const targetFov = lerp(baseFov, Math.max(46, fpFov - 24), adsBlend);
+    if (Math.abs(camera.fov - targetFov) > 0.05) { camera.fov = lerp(camera.fov, targetFov, Math.min(1, dt * 12)); camera.updateProjectionMatrix(); }
+    if (camShake > 0.004) {
+      camera.position.x += (Math.random() - 0.5) * camShake * 0.4;
+      camera.position.y += (Math.random() - 0.5) * camShake * 0.35;
+      camera.position.z += (Math.random() - 0.5) * camShake * 0.4;
+      camShake *= Math.pow(0.015, dt);
+    } else camShake = 0;
+    camera.lookAt(camTarget);
+  } else {
+    let desiredX, desiredY, desiredZ, lookX, lookY, lookZ;
+    if (camMode === 2) {
+      desiredX = mx + Math.cos(camYaw) * camDist * 0.78; desiredY = camDist * 0.82; desiredZ = mz + Math.sin(camYaw) * camDist * 0.78;
+      lookX = mx; lookY = 0.7; lookZ = mz;
+    } else {
+      chaseYaw += wrapAngle((me.a + Math.PI) - chaseYaw) * Math.min(1, dt * 3.8);
+      const ds = me.mounted ? 1 : 0.75;
+      desiredX = mx + Math.cos(chaseYaw) * camDist * 0.58 * ds; desiredY = camDist * 0.36 * ds; desiredZ = mz + Math.sin(chaseYaw) * camDist * 0.58 * ds;
+      lookX = mx + Math.cos(me.a) * (me.mounted ? 3.5 : 2.2); lookY = me.mounted ? 0.9 : 1.25; lookZ = mz + Math.sin(me.a) * (me.mounted ? 3.5 : 2.2);
+    }
+    const cf = Math.min(1, dt * 7);
+    camera.position.lerp(tmpVec.set(desiredX, desiredY, desiredZ), cf);
+    camTarget.lerp(tmpFwd.set(lookX, lookY, lookZ), cf);
+    const targetFov = (me.mounted && me.boost) ? 55 : 48;
+    if (Math.abs(camera.fov - targetFov) > 0.05) { camera.fov = lerp(camera.fov, targetFov, Math.min(1, dt * 7)); camera.updateProjectionMatrix(); }
+    if (camShake > 0.004) {
+      camera.position.x += (Math.random() - 0.5) * camShake;
+      camera.position.y += (Math.random() - 0.5) * camShake * 0.6;
+      camera.position.z += (Math.random() - 0.5) * camShake;
+      camShake *= Math.pow(0.015, dt);
+    } else camShake = 0;
+    camera.lookAt(camTarget);
+  }
+
+  // ---- Animate 3D First-Person Hands Viewmodel & 3D Driver Cockpit ----
+  if (fpHands) {
+    const showHands = camMode === 0 && !me.mounted && !cine && !activeStation;
+    fpHands.root.visible = showHands;
+    if (showHands) {
+      const moveNorm = clamp(mySpd / 140, 0, 1.35);
+      const breathY = Math.sin(T * 2.2) * 0.004;
+      const bobX = me.grounded ? Math.cos(fpBobPhase) * 0.016 * moveNorm * (1 - adsBlend * 0.85) : 0;
+      const bobY = me.grounded ? Math.abs(Math.sin(fpBobPhase)) * 0.018 * moveNorm * (1 - adsBlend * 0.85) : -0.025;
+      const aspectFix = clamp(camera.aspect / 1.45, 0.52, 1.0);
+      const baseX = lerp(0.21 * aspectFix, 0.0, adsBlend), baseY = lerp(-0.185, -0.135, adsBlend), baseZ = lerp(-0.44, -0.34, adsBlend);
+      let relY = 0, relRotZ = 0, relRotX = 0;
+      if (reloadState) {
+        const p = clamp((ts - reloadState.start) / reloadState.dur, 0, 1);
+        const env = Math.sin(p * Math.PI);
+        relY = -env * 0.14; relRotZ = env * 0.65; relRotX = -env * 0.35;
+        fpHands.armL.position.y = -0.12 - Math.sin(clamp(p * 1.6, 0, 1) * Math.PI) * 0.16;
+      } else {
+        fpHands.armL.position.y = lerp(fpHands.armL.position.y, fpHands.gunKind === 'pistol' ? -0.145 : -0.115, Math.min(1, dt * 14));
+      }
+      const swapDip = Math.sin(fpSwapT * Math.PI * 0.5) * 0.32;
+      fpHands.swayGrp.position.set(
+        baseX + bobX + fpSwayX * (1 - adsBlend * 0.65),
+        baseY - bobY + breathY + fpSwayY * (1 - adsBlend * 0.65) + landDip * 0.28 + relY - swapDip,
+        baseZ + fpRecoil * 0.085
+      );
+      fpHands.swayGrp.rotation.set(
+        fpRecoil * 0.16 + relRotX - swapDip * 1.1,
+        fpSwayX * 1.4,
+        -bobX * 1.8 + relRotZ + (isSprinting && !ads ? 0.22 : 0)
+      );
+      fpHands.holoDotMat.color.setHex(lockedHead ? 0xffd60a : lockedEnemy ? 0xff3b30 : 0x22d3ee).multiplyScalar(1.9);
+      if (fpHands.flashT > 0) { fpHands.flashT -= dt; if (fpHands.flashT <= 0) fpHands.fpFlash.visible = false; }
+    }
+  }
+  if (cockpit) {
+    const showCp = camMode === 0 && me.mounted && !cine && !activeStation;
+    cockpit.group.visible = showCp;
+    if (showCp) {
+      cockpit.group.position.set(mx, 0, mz);
+      cockpit.group.rotation.y = -me.ma;
+      cockpit.wheelSpin.rotation.y = me.steerVis || 0;
+      const cTier = you.carTier || 0;
+      cockpit.t1Grp.visible = cTier >= 1;
+      cockpit.t2Grp.visible = cTier >= 2;
+      cockpit.t3Grp.visible = cTier >= 3;
+      const spdFrac = clamp(mySpd / Math.max(1, st.speed * 1.45), 0.04, 1);
+      cockpit.spdGauge.fill.scale.z = spdFrac;
+      cockpit.spdGauge.fillMat.color.setHex(me.boost ? 0x22d3ee : 0x38bdf8).multiplyScalar(1.65);
+      const bagFrac = clamp(localBag / Math.max(1, st.cap), 0.04, 1);
+      cockpit.bagGauge.fill.scale.z = bagFrac;
+      cockpit.bagGauge.fillMat.color.setHex(bagFrac >= 0.99 ? 0xff4d4f : bagFrac > 0.7 ? 0xffb703 : 0x4ade80).multiplyScalar(1.6);
+      const hpFrac = clamp((you.hp || 100) / Math.max(1, you.maxHp || 100), 0.04, 1);
+      cockpit.hpGauge.fill.scale.z = hpFrac;
+      cockpit.hpGauge.fillMat.color.setHex(hpFrac < 0.35 ? 0xef4444 : 0x22d3ee).multiplyScalar(1.6);
+      const fevFrac = clamp((you.feverLeft > 0 ? you.feverLeft / 15 : (you.feverCharge || 0) / 100), 0.04, 1);
+      cockpit.feverGauge.fill.scale.z = fevFrac;
+      cockpit.feverGauge.fillMat.color.setHex(you.feverLeft > 0 ? 0xfacc15 : 0xf97316).multiplyScalar(you.feverLeft > 0 ? 2.1 : 1.5);
+      // Aim fender cannon toward center screen look angle!
+      const relYaw = clamp(wrapAngle(fpYaw - me.ma), -1.2, 1.2);
+      cockpit.recoil = Math.max(0, (cockpit.recoil || 0) - dt * 6);
+      cockpit.gunPivot.rotation.set(0, -relYaw, clamp(fpPitch, -0.5, 0.7));
+      cockpit.gunPivot.position.x = -cockpit.recoil * 0.14;
+      if (cockpit.flashT > 0) { cockpit.flashT -= dt; if (cockpit.flashT <= 0) cockpit.cockFlash.visible = false; }
+    }
+  }
 
   syncActorsAndEnemies(dt, st, mySpd);
 
@@ -1979,36 +2464,12 @@ function update(dt) {
   if (activePrompt) { $('promptKey').textContent = activePrompt.key; $('promptTxt').textContent = activePrompt.txt; prEl.classList.remove('hidden'); }
   else prEl.classList.add('hidden');
 
-  const mx = me.x / C, mz = me.y / C;
-  let desiredX, desiredY, desiredZ, lookX, lookY, lookZ;
-  if (camMode === 0) {
-    desiredX = mx + Math.cos(camYaw) * camDist * 0.78; desiredY = camDist * 0.82; desiredZ = mz + Math.sin(camYaw) * camDist * 0.78;
-    lookX = mx; lookY = 0.7; lookZ = mz;
-  } else {
-    chaseYaw += wrapAngle((me.a + Math.PI) - chaseYaw) * Math.min(1, dt * 3.8);
-    const ds = me.mounted ? 1 : 0.75;
-    desiredX = mx + Math.cos(chaseYaw) * camDist * 0.58 * ds; desiredY = camDist * 0.36 * ds; desiredZ = mz + Math.sin(chaseYaw) * camDist * 0.58 * ds;
-    lookX = mx + Math.cos(me.a) * (me.mounted ? 3.5 : 2.2); lookY = me.mounted ? 0.9 : 1.25; lookZ = mz + Math.sin(me.a) * (me.mounted ? 3.5 : 2.2);
-  }
-  const cf = Math.min(1, dt * 7);
-  camera.position.lerp(tmpVec.set(desiredX, desiredY, desiredZ), cf);
-  camTarget.lerp(tmpFwd.set(lookX, lookY, lookZ), cf);
-  // Subtle Nitro FOV punch & impact camera shake
-  const targetFov = (me.mounted && me.boost) ? 55 : 48;
-  if (Math.abs(camera.fov - targetFov) > 0.05) { camera.fov = lerp(camera.fov, targetFov, Math.min(1, dt * 7)); camera.updateProjectionMatrix(); }
-  if (camShake > 0.004) {
-    camera.position.x += (Math.random() - 0.5) * camShake;
-    camera.position.y += (Math.random() - 0.5) * camShake * 0.6;
-    camera.position.z += (Math.random() - 0.5) * camShake;
-    camShake *= Math.pow(0.015, dt);
-  } else camShake = 0;
-  camera.lookAt(camTarget);
   sun.position.set(mx + sunOff[0], sunOff[1], mz + sunOff[2]); sun.target.position.set(mx, 0, mz); sun.target.updateMatrixWorld();
 
   // Dynamic vehicle headlight pool in Sunset & Night
   if (skyMode !== 'day' && me.mounted) {
-    carHeadlight.position.set(mx + Math.cos(me.ma) * 3.4, 1.35, mz + Math.sin(me.ma) * 3.4);
-    carHeadlight.intensity = skyMode === 'night' ? 32 : 16;
+    carHeadlight.position.set(mx + Math.cos(me.ma) * 3.8, 1.35, mz + Math.sin(me.ma) * 3.8);
+    carHeadlight.intensity = skyMode === 'night' ? 36 : 18;
   } else carHeadlight.intensity = 0;
 
   // Adaptive BGM combat tension + continuous engine audio
@@ -2030,8 +2491,11 @@ function syncActorsAndEnemies(dt, st, mySpd) {
     const lDr = you && you.lab && you.lab.drones && you.lab.drones.laser ? you.lab.drones.laser.lvl : 0;
     const trIdx = you ? Math.max(0, TRAILK.indexOf(you.trail || 'none')) : 0;
     applyVehicleVisuals(myMower, me.mx / C, me.my / C, me.ma, localBag / st.cap, st.radius, me.wheelSpin, me.bladeSpin, me.mounted, you.carTier || 0, you.stats.turret || 0, me.boost, me.steer || 0, mySpdNorm, !!(you && you.feverLeft > 0), hDr, lDr, trIdx);
+    const fpHideBody = camMode === 0 && !cine && !activeStation;
+    myMower.bodyRoot.visible = !(fpHideBody && me.mounted);
+    myMower.label.visible = me.mounted && !(fpHideBody && me.mounted);
     parkedTag.visible = !me.mounted && !me.riding;
-    myChar.group.visible = !me.mounted;
+    myChar.group.visible = !me.mounted && !fpHideBody;
     if (me.riding) {
       const drv = others.get(me.riding);
       if (drv) {
@@ -2039,7 +2503,7 @@ function syncActorsAndEnemies(dt, st, mySpd) {
         myChar.group.position.set(bx, 0.72, bz); myChar.group.rotation.y = -me.a; animateChar(myChar, 'idle', 0);
       }
     } else if (!me.mounted) {
-      myChar.group.position.set(me.x / C, me.sitting ? 0.08 : 0.04, me.y / C); myChar.group.rotation.y = -me.a;
+      myChar.group.position.set(me.x / C, (me.sitting ? 0.08 : 0.04) + (me.jy || 0), me.y / C); myChar.group.rotation.y = -me.a;
       animateChar(myChar, me.sitting ? 'sit' : (mySpd > 18 ? 'walk' : 'idle'), me.walkPhase);
     }
   }
@@ -2054,6 +2518,7 @@ function syncActorsAndEnemies(dt, st, mySpd) {
     o.steer = lerp(o.steer || 0, oTurn, f);
     o.x += (o.tx - o.x) * f; o.y += (o.ty - o.y) * f; o.a += wrapAngle(o.ta - o.a) * f;
     o.mx += (o.tmx - o.mx) * f; o.my += (o.tmy - o.my) * f; o.ma += oTurn * f;
+    o.jy = lerp(o.jy || 0, o.tjy || 0, f);
     const mSpd = Math.hypot(o.x - ox, o.y - oy) / C;
     if (o.mounted) { o.wheelSpin += mSpd; o.bladeSpin += dt * 18; } else o.walkPhase += mSpd * 2.2;
     const oSpdNorm = o.mounted ? clamp((mSpd / Math.max(dt, 0.016)) / 9, 0, 1.5) : 0;
@@ -2063,7 +2528,7 @@ function syncActorsAndEnemies(dt, st, mySpd) {
       const drv = o.riding === myId ? me : others.get(o.riding);
       if (drv) { o.char.group.position.set(drv.mx / C - Math.cos(drv.ma) * 0.95, 0.72, drv.my / C - Math.sin(drv.ma) * 0.95); o.char.group.rotation.y = -o.a; animateChar(o.char, 'idle', 0); }
     } else if (!o.mounted) {
-      o.char.group.position.set(o.x / C, 0.04, o.y / C); o.char.group.rotation.y = -o.a; animateChar(o.char, mSpd > 0.01 ? 'walk' : 'idle', o.walkPhase);
+      o.char.group.position.set(o.x / C, 0.04 + (o.jy || 0), o.y / C); o.char.group.rotation.y = -o.a; animateChar(o.char, mSpd > 0.01 ? 'walk' : 'idle', o.walkPhase);
     }
   }
   for (const en of enemies.values()) {
@@ -2134,8 +2599,45 @@ function syncActorsAndEnemies(dt, st, mySpd) {
 // ================= 2D FX Overlay (Popups, Enemy HP Bars, Minimap) =================
 function renderFX() {
   const vw = innerWidth, vh = innerHeight; fctx.setTransform(dpr, 0, 0, dpr, 0, 0); fctx.clearRect(0, 0, vw, vh);
-  cv.style.cursor = (joined && !cine && !activeStation) ? 'none' : '';
+  cv.style.cursor = (joined && !cine && !activeStation && !pauseOpen && (camMode !== 0 || pointerLocked)) ? 'none' : '';
   if (!joined || !me || !you || cine) return;
+
+  // Top-Center FPS Compass Strip (with Barn, Active Boss & Teammate pips!)
+  if (camMode === 0 && !activeStation) {
+    const narrow = vw <= 780;
+    const cw = narrow ? Math.min(200, vw - 390) : Math.min(340, vw - 560);
+    const ch = 22, cx0 = narrow ? (234 + (vw - 384 - cw) / 2) : (vw / 2 - cw / 2), cy0 = narrow ? 12 : 76;
+    if (cw > 110) {
+      fctx.save();
+      fctx.fillStyle = 'rgba(10, 16, 10, 0.72)';
+      roundRect2D(fctx, cx0, cy0, cw, ch, 11); fctx.fill();
+      fctx.strokeStyle = 'rgba(185, 242, 124, 0.25)'; fctx.lineWidth = 1; fctx.stroke();
+      fctx.beginPath(); roundRect2D(fctx, cx0 + 4, cy0, cw - 8, ch, 9); fctx.clip();
+      const pxPerRad = cw / (Math.PI * 1.15);
+      const dirs = [[-Math.PI / 2, 'N'], [-Math.PI / 4, 'NE'], [0, 'E'], [Math.PI / 4, 'SE'], [Math.PI / 2, 'S'], [Math.PI * 0.75, 'SW'], [Math.PI, 'W'], [-Math.PI * 0.75, 'NW']];
+      fctx.font = 'bold 10.5px Segoe UI'; fctx.textAlign = 'center'; fctx.textBaseline = 'middle';
+      for (const [ang, lbl] of dirs) {
+        const diff = wrapAngle(ang - fpYaw);
+        const sx = vw / 2 + diff * pxPerRad;
+        if (sx < cx0 || sx > cx0 + cw) continue;
+        fctx.fillStyle = lbl === 'N' ? '#ffd60a' : 'rgba(220,238,205,0.82)';
+        fctx.fillText(lbl, sx, cy0 + ch / 2);
+      }
+      const plotPip = (wx, wz, col, sym) => {
+        const ang = Math.atan2(wz - me.y / C, wx - me.x / C);
+        const diff = wrapAngle(ang - fpYaw);
+        const sx = clamp(vw / 2 + diff * pxPerRad, cx0 + 12, cx0 + cw - 12);
+        fctx.fillStyle = col; fctx.font = 'bold 11px Segoe UI';
+        fctx.fillText(sym, sx, cy0 + ch / 2);
+      };
+      plotPip(63.4, 45.5, localBag >= you.stats.cap ? '#ffd60a' : '#86efac', '🏠');
+      for (const o of others.values()) plotPip(o.x / C, o.y / C, o.color || '#fff', '●');
+      for (const en of enemies.values()) if (en.isBoss) plotPip(en.x, en.z, '#ff4d4f', '👑');
+      fctx.fillStyle = '#fff'; fctx.fillRect(vw / 2 - 1, cy0, 2, 5);
+      fctx.restore();
+      fctx.textBaseline = 'alphabetic';
+    }
+  }
 
   // Enemy & Boss HP bars, tags + off-screen Boss alert arrow
   const EN_LABELS = { thief: 'THIEF', alien: 'ALIEN', ufo: '🛸 UFO', nightstalker: '🌙 STALKER', convoy: '🚚 GOLD CONVOY', pylon: '⚡ SHIELD PYLON', mine: '💣 MINE', boss_bandit: '👑 BANDIT KING', boss_goliath: '👑 GOLIATH', boss_dread: '👑 DREADNOUGHT', boss_leviathan: '👑 LEVIATHAN' };
@@ -2207,14 +2709,18 @@ function renderFX() {
   }
   fctx.globalAlpha = 1;
 
-  if (!activeStation && pointerOverCanvas) {
-    const cx = mouseClient.x, cy = mouseClient.y;
+  // Dynamic FPS Center Crosshair + Hitmarker + Headshot Weakspot Lock!
+  if (!activeStation && !pauseOpen && (camMode === 0 || pointerOverCanvas)) {
+    const cx = camMode === 0 ? vw / 2 : mouseClient.x;
+    const cy = camMode === 0 ? vh / 2 : mouseClient.y;
     const locked = !!lockedEnemy;
-    const col = locked ? '#ff4d4f' : 'rgba(240, 255, 224, 0.92)';
-    const gap = locked ? 8 + Math.sin(T * 14) * 2 : 6;
-    const arm = locked ? 9 : 7;
+    const headLock = locked && lockedHead;
+    const col = headLock ? '#ffd60a' : locked ? '#ff4d4f' : 'rgba(240, 255, 224, 0.92)';
+    const dynSpread = (camMode === 0 ? (ads ? 3 : 7 + fpRecoil * 14) : 6);
+    const gap = locked ? dynSpread + Math.sin(T * 14) * 1.5 : dynSpread;
+    const arm = ads ? 6 : (locked ? 9 : 7);
     fctx.save();
-    fctx.strokeStyle = 'rgba(0,0,0,0.65)'; fctx.lineWidth = 4;
+    fctx.strokeStyle = 'rgba(0,0,0,0.7)'; fctx.lineWidth = 4;
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       fctx.beginPath(); fctx.moveTo(cx + dx * gap, cy + dy * gap); fctx.lineTo(cx + dx * (gap + arm), cy + dy * (gap + arm)); fctx.stroke();
     }
@@ -2222,11 +2728,11 @@ function renderFX() {
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       fctx.beginPath(); fctx.moveTo(cx + dx * gap, cy + dy * gap); fctx.lineTo(cx + dx * (gap + arm), cy + dy * (gap + arm)); fctx.stroke();
     }
-    fctx.fillStyle = locked ? '#ffd60a' : col;
-    fctx.beginPath(); fctx.arc(cx, cy, locked ? 2.5 : 2, 0, Math.PI * 2); fctx.fill();
+    fctx.fillStyle = headLock ? '#ffd60a' : locked ? '#ff4d4f' : col;
+    fctx.beginPath(); fctx.arc(cx, cy, headLock ? 3 : 2, 0, Math.PI * 2); fctx.fill();
     if (locked) {
-      const r = 18 + Math.sin(T * 14) * 2;
-      fctx.strokeStyle = '#ff4d4f'; fctx.lineWidth = 2;
+      const r = (headLock ? 15 : 18) + Math.sin(T * 14) * 2;
+      fctx.strokeStyle = headLock ? '#ffd60a' : '#ff4d4f'; fctx.lineWidth = 2;
       for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
         fctx.beginPath();
         fctx.moveTo(cx + sx * r, cy + sy * (r - 6));
@@ -2234,6 +2740,22 @@ function renderFX() {
         fctx.lineTo(cx + sx * (r - 6), cy + sy * r);
         fctx.stroke();
       }
+      if (headLock && camMode === 0) {
+        fctx.font = 'bold 10px Segoe UI'; fctx.textAlign = 'center'; fctx.fillStyle = '#ffd60a';
+        fctx.fillText('2× CRIT', cx, cy + r + 13);
+      }
+    }
+    // Crisp Animated FPS Hitmarker (X)!
+    if (hitmarker.t > 0) {
+      const a = Math.min(1, hitmarker.t / 0.14);
+      const hr0 = hitmarker.crit ? 6 : 5, hr1 = hitmarker.crit ? 15 : 11;
+      fctx.globalAlpha = a;
+      fctx.strokeStyle = hitmarker.shielded ? '#67e8f9' : hitmarker.crit ? '#ffd60a' : '#ffffff';
+      fctx.lineWidth = hitmarker.crit ? 3.2 : 2.2;
+      for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        fctx.beginPath(); fctx.moveTo(cx + sx * hr0, cy + sy * hr0); fctx.lineTo(cx + sx * hr1, cy + sy * hr1); fctx.stroke();
+      }
+      fctx.globalAlpha = 1;
     }
     fctx.restore();
   }
@@ -2365,9 +2887,16 @@ function animate() {
   animateChar(npcSprout, (nearSprout || activeStation === 'lab') ? 'wave' : 'idle', 0);
   animateChar(npcBarnaby, (nearBarnaby || activeStation === 'barnaby') ? 'wave' : 'idle', 0);
 
-  if (cine) { setAudioMood({ combat: 0, shop: false, cutscene: true }); updateEngineAudio(0, false, false, 0); tickCutscene(dt); if (joined && you) syncActorsAndEnemies(dt, you.stats, 0); }
-  else if (joined && cutAt && you) update(dt);
+  if (cine) {
+    if (fpHands) fpHands.root.visible = false;
+    if (cockpit) cockpit.group.visible = false;
+    if (Math.abs(camera.fov - 50) > 0.2) { camera.fov = lerp(camera.fov, 50, Math.min(1, dt * 8)); camera.updateProjectionMatrix(); }
+    setAudioMood({ combat: 0, shop: false, cutscene: true }); updateEngineAudio(0, false, false, 0); tickCutscene(dt); if (joined && you) syncActorsAndEnemies(dt, you.stats, 0);
+  } else if (joined && cutAt && you) update(dt);
   else {
+    if (fpHands) fpHands.root.visible = false;
+    if (cockpit) cockpit.group.visible = false;
+    if (Math.abs(camera.fov - 50) > 0.2) { camera.fov = 50; camera.updateProjectionMatrix(); }
     const a = T * 0.16; camera.position.set(W / 2 + Math.cos(a) * 19, 11.5, H / 2 + Math.sin(a) * 19);
     camera.lookAt(W / 2, 1.5, H / 2); sun.position.set(W / 2 + sunOff[0], sunOff[1], H / 2 + sunOff[2]); sun.target.position.set(W / 2, 0, H / 2); sun.target.updateMatrixWorld();
   }

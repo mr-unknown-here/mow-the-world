@@ -32,7 +32,7 @@
       <button id="randRoomBtn" type="button" title="Create a private room code">🎲 Private</button>
     </div>
     <button id="playBtn" class="big">Start Adventure</button>
-    <p class="hint"><b>WASD</b> move · <b>Shift</b> Nitro · <b>Click/Space</b> shoot · <b>1-8</b> guns · <b>R</b> skill · <b>T</b> turret · <b>F</b> hop off · <b>G</b> gunner · <b>E</b> shops · <b>L</b> sky</p>
+    <p class="hint"><b>WASD</b> move · <b>Mouse</b> look · <b>L-Click</b> shoot · <b>R-Click</b> ADS · <b>R</b> reload · <b>Space</b> jump · <b>Shift</b> sprint/nitro · <b>Q</b> skill · <b>F</b> car · <b>E</b> shops · <b>V</b> cam</p>
     <p id="joinErr" class="err"></p>
   </div>
 </div>
@@ -57,7 +57,7 @@
       <button id="hornBtn" title="Honk / Whistle Car (H)">📯 Honk [H]</button>
     </div>
     <div class="veh-actions">
-      <button id="skillBtn" title="Activate Car Skill (R) — Unlock at Tech Lab!">⚡ Skill [R]</button>
+      <button id="skillBtn" title="Activate Car Skill (Q) — Unlock at Tech Lab!">⚡ Skill [Q]</button>
       <button id="deployBtn" title="Deploy Field Sentry Turret (T) — Costs 3 Meteor Gems">🏰 Turret [T]</button>
     </div>
   </div>
@@ -66,12 +66,13 @@
     <div class="room">
       World <b id="roomCode"></b>
       <button id="storyBtn" title="Watch Story Intro">🎬 Story</button>
-      <button id="camBtn" title="Switch camera (V)">🎥 Cam: Isometric</button>
-      <button id="skyBtn" title="Auto Day/Night Cycle (2× Night Loot!) or Manual Override (L)">🔄 Auto · ☀️ Day</button>
+      <button id="camBtn" title="Switch camera (V)">👁️ FPS</button>
+      <button id="skyBtn" title="Auto Day/Night Cycle (2× Night Loot!) or Manual Override (L)">☀️ 2:00</button>
       <button id="bloomBtn" class="icon-btn" title="Toggle HDR Glow Bloom">✨</button>
       <button id="bgmBtn" class="icon-btn" title="Toggle Music (M)">🎵</button>
       <button id="sfxBtn" class="icon-btn" title="Toggle Sound FX">🔊</button>
       <button id="crewBtn" title="View Crew">👥 <span id="pplCount">1</span></button>
+      <button id="pauseBtn" class="icon-btn" title="Settings & Controls (Esc)">⚙️</button>
       <button id="shareBtn">🔗 Invite</button>
     </div>
     <div id="worldTxt" class="small"></div>
@@ -107,6 +108,18 @@
 
   <div id="prompt" class="hidden">
     <button id="promptBtn"><span class="key" id="promptKey">E</span> <span id="promptTxt">Talk to Old Gus</span></button>
+  </div>
+
+  <div id="lockHint" class="hidden">🖱️ Click anywhere on the world to Lock Mouse &amp; Aim · <b>[Esc]</b> Pause/Settings · <b>[V]</b> Camera</div>
+
+  <div id="ammoBox" class="panel">
+    <div class="ammo-top">
+      <span id="ammoGun">🔫 Ranch Blaster</span>
+      <span id="ammoState" class="ammo-state">RMB Aim</span>
+    </div>
+    <div class="ammo-num"><b id="ammoCur">12</b><span> / <span id="ammoMax">12</span></span></div>
+    <div class="bar thin reload"><div id="reloadBar"></div></div>
+    <div class="ammo-hint">[R] Reload · [1-8] / Scroll Swap</div>
   </div>
 
   <div id="gunBar"></div>
@@ -155,6 +168,34 @@
       <div id="cineText"></div>
     </div>
     <button id="cineNext">Next ▶ [Space]</button>
+  </div>
+</div>
+
+<div id="pauseModal" class="screen hidden">
+  <div class="card pause-card">
+    <h2>⚙️ Game Paused &amp; FPS Settings</h2>
+    <div class="set-row">
+      <label for="sensIn">Mouse Sensitivity: <b id="sensVal">1.0×</b></label>
+      <input id="sensIn" type="range" min="0.2" max="2.5" step="0.05" value="1">
+    </div>
+    <div class="set-row">
+      <label for="fovIn">First-Person FOV: <b id="fovVal">76°</b></label>
+      <input id="fovIn" type="range" min="65" max="100" step="1" value="76">
+    </div>
+    <label class="chk-row"><input id="invYIn" type="checkbox"> Invert Mouse Y-Axis</label>
+    <div class="ctrl-grid">
+      <div><b>WASD</b> Move / Drive</div><div><b>Mouse</b> 360° Look</div>
+      <div><b>L-Click</b> Shoot</div><div><b>R-Click</b> Aim (ADS)</div>
+      <div><b>R</b> Reload Mag</div><div><b>Space</b> Jump / Drift</div>
+      <div><b>Shift</b> Sprint / Nitro</div><div><b>Q</b> Active Car Skill</div>
+      <div><b>F</b> Car / On Foot</div><div><b>G</b> Friend Gunner</div>
+      <div><b>E</b> Interact / Shop</div><div><b>V</b> FPS / Chase / Iso</div>
+    </div>
+    <button id="resumeBtn" class="big">▶ Resume &amp; Lock Mouse</button>
+    <div class="pause-actions">
+      <button id="pauseCamBtn" type="button">👁️ Switch Camera [V]</button>
+      <button id="pauseCloseBtn" type="button" class="ghost">Keep Cursor Free</button>
+    </div>
   </div>
 </div>
 

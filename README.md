@@ -63,17 +63,17 @@ Because **Mow The World** is a zero-dependency Node.js HTTP + WebSocket server, 
 - **Adaptive Procedural BGM & Layered SFX (`🎵` / `🔊`):** Cozy valley soundtrack that shifts dynamically into Combat, Boss Battle, Fever Overdrive, and Shop layers with full weapon, skill, drone, and engine audio.
 - **Per-Player Progress & 4 Evolving 3D Car Tiers:** Every player (even across multiple browser tabs) owns their own car (`T0 Tractor` → `T1 Buggy` → `T2 Cyber-Rig` → `T3 Apex`), wallet, upgrades, quests, and cosmetics—plus **Co-op Gunner Seats (`G`)**!
 
-## Controls
-- **Move / Drive:** `WASD` or Arrow keys
-- **Nitro Boost:** Hold **`Shift`** while driving
-- **Aim & Shoot:** **Left-Click / hold** or **`Space`** (auto-locks onto enemies, UFOs & Bosses)
-- **Weapons:** **`1`–`8`** or click the bottom Weapon Hotbar
-- **Active Car Skill:** **`R`** (unlock at 🧪 Dr. Sprout's Tech Lab)
-- **Deploy Field Sentry Turret:** **`T`** (`3 ☄️ Gems`)
-- **Hop Off / On Your Car:** **`F`**
-- **Co-op Gunner Seat:** **`G`** near a friend's car (`+35%` assist bonus!)
-- **Interact / Shops / Bench:** **`E`** (or click any building/NPC/prop)
+## Controls (Full First-Person PC FPS + Evolving Cockpit!)
+- **Move / Drive:** `WASD` or Arrow keys (strafe on foot · throttle/steer in First-Person Cockpit)
+- **Look / Aim:** Click world for **Pointer-Lock 360° Mouse Look**
+- **Shoot & Aim Down Sights (ADS):** **Left-Click** Shoot · **Right-Click** Aim Down Sights (`2×` **Headshot Crits** on enemy heads & Boss weakspots!)
+- **Reload & Weapons:** **`R`** Reload Magazine · **`1`–`8`** or **Mouse Scroll** Swap Guns
+- **Jump & Sprint / Nitro:** **`Space`** Jump (on foot) / Handbrake Drift (in car) · **`Shift`** Sprint / Nitro Boost
+- **Active Car Skill & Field Sentry:** **`Q`** Active Skill · **`T`** Deploy Sentry Turret (`3 ☄️ Gems`)
+- **Hop Off / On Your Car:** **`F`** (seamlessly swaps between **3D Hands Viewmodel** & **3D Driver Cockpit**!)
+- **Co-op Gunner Seat:** **`G`** near a friend's car (First-Person 360° gunner deck + `35%` assist bonus!)
+- **Interact / Shops / Bench:** **`E`** while looking at or near any NPC/building/prop
 - **Horn / Whistle Car:** **`H`**
-- **Camera:** **Scroll** zoom · **Right-drag** or **`Q`/`E`** rotate · **`V`** Isometric / Chase view
+- **Camera & Pause Menu:** **`V`** Toggle **👁️ First-Person** ↔ **🎥 Chase** ↔ **🗺️ Isometric** · **`Esc`** Pause & FPS Settings (Sensitivity, FOV, Invert Y)
 - **Atmosphere & Audio:** **`L`** Auto/Day/Sunset/Night · **`M`** Mute/Unmute Music · **`✨`** Toggle Bloom
 - **Chat:** `Enter`

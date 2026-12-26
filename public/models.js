@@ -1424,3 +1424,248 @@ export function buildHomesteadModels(townGroup, cfg, W, H, won) {
 
   return { siloBorderMat, siloCoinMesh, siloSign, wrenchMesh, radarMesh, hqGlobeMesh, labHelixMesh, bellPivot, monumentGroup, ringGarage, ringArmory, ringHQ, ringLab, npcGus, npcRex, npcFlora, npcBarnaby, npcSprout, meteor, meteorLight, lanternLights, lampGlow, windmillBlades };
 }
+
+// ================= First-Person 3D Hands & Weapon Viewmodel =================
+export function createFirstPersonHands3D(color) {
+  const root = new THREE.Group();
+  const swayGrp = new THREE.Group();
+  root.add(swayGrp);
+
+  const sleeveMat = new THREE.MeshStandardMaterial({ color, roughness: 0.45, metalness: 0.12 });
+  const gloveMat = new THREE.MeshStandardMaterial({ color: 0x262b34, roughness: 0.72, metalness: 0.15 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xf4c7a1, roughness: 0.72 });
+  const cuffMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.6 });
+
+  const makeArm = (isLeft) => {
+    const g = new THREE.Group();
+    const s = isLeft ? -1 : 1;
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.082, 0.46, 10), sleeveMat);
+    sleeve.rotation.x = Math.PI / 2; sleeve.position.set(0, -0.02, 0.24);
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.068, 0.055, 10), cuffMat);
+    cuff.rotation.x = Math.PI / 2; cuff.position.set(0, -0.015, 0.02);
+    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.09, 0.12), gloveMat);
+    palm.position.set(0, -0.01, -0.055);
+    const fingers = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.055, 0.075), skinMat);
+    fingers.position.set(-s * 0.02, 0.02, -0.09);
+    const thumb = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.045, 0.07), gloveMat);
+    thumb.position.set(-s * 0.05, 0.032, -0.045);
+    g.add(sleeve, cuff, palm, fingers, thumb);
+    return g;
+  };
+
+  const armR = makeArm(false);
+  armR.position.set(0.055, -0.085, 0.14);
+  armR.rotation.set(0.16, 0.12, -0.06);
+
+  const armL = makeArm(true);
+  armL.position.set(-0.095, -0.095, -0.06);
+  armL.rotation.set(0.24, -0.42, 0.32);
+
+  // Gun mount: createGun3D points +X, so rotation.y = +PI/2 points straight down -Z!
+  const gunHolder = new THREE.Group();
+  gunHolder.rotation.y = Math.PI / 2;
+  gunHolder.scale.setScalar(0.76);
+
+  // Crisp holographic reflex sight frame + glowing dot (lined up for Right-Click ADS!)
+  const holoGrp = new THREE.Group();
+  const hFrameM = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.78, roughness: 0.24 });
+  const hBase = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.018, 0.046), hFrameM);
+  const hSideL = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.055, 0.008), hFrameM); hSideL.position.set(0, 0.032, -0.022);
+  const hSideR = hSideL.clone(); hSideR.position.z = 0.022;
+  const hTop = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.008, 0.052), hFrameM); hTop.position.set(0, 0.06, 0);
+  const holoDotMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x22d3ee).multiplyScalar(1.9), toneMapped: false });
+  const holoDot = new THREE.Mesh(new THREE.SphereGeometry(0.0055, 8, 6), holoDotMat); holoDot.position.set(0.01, 0.034, 0);
+  holoGrp.add(hBase, hSideL, hSideR, hTop, holoDot);
+  holoGrp.position.set(0.08, 0.105, 0);
+  gunHolder.add(holoGrp);
+
+  const gunMeshSlot = new THREE.Group();
+  gunHolder.add(gunMeshSlot);
+
+  // First-person 3D barrel muzzle flash starburst
+  const fpFlashMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe066).multiplyScalar(2.0), transparent: true, opacity: 0.95, toneMapped: false });
+  const fpFlash = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), fpFlashMat);
+  fpFlash.scale.set(1.6, 1.0, 1.0);
+  fpFlash.visible = false;
+  gunHolder.add(fpFlash);
+
+  swayGrp.add(armR, armL, gunHolder);
+
+  const fp = { root, swayGrp, armR, armL, gunHolder, gunMeshSlot, holoGrp, holoDotMat, fpFlash, fpFlashMat, sleeveMat, gunKind: null, flashT: 0 };
+  setFPGun(fp, 'pistol');
+  return fp;
+}
+
+export function setFPGun(fp, kind) {
+  if (!fp || fp.gunKind === kind) return;
+  fp.gunKind = kind;
+  while (fp.gunMeshSlot.children.length) {
+    const c = fp.gunMeshSlot.children[0]; fp.gunMeshSlot.remove(c);
+    c.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+  }
+  const gun = createGun3D(kind);
+  fp.gunMeshSlot.add(gun);
+
+  const muzzleX = { pistol: 0.40, shotgun: 0.80, rifle: 0.92, plasma: 0.78, flamer: 0.88, cryo: 0.76, railgun: 1.02, rocket: 0.78 }[kind] || 0.55;
+  fp.fpFlash.position.set(muzzleX, 0.04, 0);
+
+  // Adjust holo-sight height & support hand pose per weapon class
+  const isPistol = kind === 'pistol';
+  const isHeavy = kind === 'plasma' || kind === 'rocket' || kind === 'railgun';
+  fp.holoGrp.position.set(isPistol ? 0.10 : 0.16, isHeavy ? 0.155 : isPistol ? 0.088 : 0.105, 0);
+  fp.holoGrp.visible = kind !== 'rocket';
+  if (isPistol) {
+    fp.armL.position.set(-0.045, -0.145, 0.08);
+    fp.armL.rotation.set(0.12, -0.22, 0.25);
+  } else {
+    fp.armL.position.set(-0.105, -0.115, -0.14);
+    fp.armL.rotation.set(0.24, -0.46, 0.35);
+  }
+}
+
+// ================= First-Person Evolving 3D Vehicle Cockpit =================
+export function createCockpit3D(color) {
+  const group = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.26, metalness: 0.34, side: THREE.DoubleSide });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1a1f28, roughness: 0.72, metalness: 0.25 });
+  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe6edf5, metalness: 0.9, roughness: 0.15 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xffd60a, emissive: 0xc97b00, emissiveIntensity: 0.4, metalness: 0.9, roughness: 0.15 });
+  const redMat = new THREE.MeshStandardMaterial({ color: 0xd92626, roughness: 0.35 });
+
+  // Forward painted hood visible right over the dashboard (+X is forward!)
+  const hood = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.24, 1.04), bodyMat);
+  hood.position.set(1.06, 0.92, 0);
+  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.2, 0.96), bodyMat);
+  nose.position.set(1.66, 0.86, 0); nose.rotation.z = -0.35;
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.02, 0.18), chromeMat);
+  stripe.position.set(1.06, 1.05, 0);
+  const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.52, 10), chromeMat);
+  stack.position.set(0.92, 1.24, -0.56);
+  const stackTip = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.05, 0.1, 10), darkMat);
+  stackTip.position.set(0.92, 1.52, -0.56);
+  group.add(hood, nose, stripe, stack, stackTip);
+
+  // Side cockpit sills so looking left/right feels inside a real rig
+  for (const sz of [-0.62, 0.62]) {
+    const sill = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.22, 0.1), bodyMat);
+    sill.position.set(0.28, 0.88, sz);
+    group.add(sill);
+  }
+
+  // Sloped instrument dashboard facing the driver (-X) — positioned clearly in lower windshield view!
+  const dash = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.28, 1.16), darkMat);
+  dash.position.set(0.42, 1.15, 0); dash.rotation.z = 0.26;
+  group.add(dash);
+
+  // Live Glowing Dashboard Gauges (mounted on the -X face of the dash!)
+  const dashFace = new THREE.Group();
+  dashFace.position.set(0.255, 1.22, 0);
+  dashFace.rotation.z = 0.26;
+  const panelBg = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.19, 0.94), new THREE.MeshBasicMaterial({ color: 0x090d14 }));
+  dashFace.add(panelBg);
+
+  const makeGauge = (zOff, w, colHex) => {
+    const track = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.036, w), new THREE.MeshBasicMaterial({ color: 0x1e293b }));
+    track.position.set(-0.005, 0, zOff);
+    const fillMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(colHex).multiplyScalar(1.6), toneMapped: false });
+    const fill = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.028, w), fillMat);
+    fill.position.set(-0.008, 0, zOff);
+    return { track, fill, fillMat, w };
+  };
+  const spdGauge = makeGauge(-0.28, 0.26, 0x38bdf8);
+  spdGauge.track.position.y = 0.04; spdGauge.fill.position.y = 0.04;
+  const bagGauge = makeGauge(0.28, 0.26, 0x4ade80);
+  bagGauge.track.position.y = 0.04; bagGauge.fill.position.y = 0.04;
+  const hpGauge = makeGauge(-0.28, 0.26, 0x22d3ee);
+  hpGauge.track.position.y = -0.035; hpGauge.fill.position.y = -0.035;
+  const feverGauge = makeGauge(0.28, 0.26, 0xffb703);
+  feverGauge.track.position.y = -0.035; feverGauge.fill.position.y = -0.035;
+  dashFace.add(spdGauge.track, spdGauge.fill, bagGauge.track, bagGauge.fill, hpGauge.track, hpGauge.fill, feverGauge.track, feverGauge.fill);
+  group.add(dashFace);
+
+  // Turning 3D Steering Wheel (elevated cleanly above HUD hotbar!)
+  const wheelColumn = new THREE.Group();
+  wheelColumn.position.set(0.18, 1.23, 0);
+  wheelColumn.rotation.z = 0.72;
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.04, 0.34, 8), darkMat);
+  shaft.position.y = -0.14;
+  const wheelSpin = new THREE.Group();
+  wheelSpin.position.y = 0.03;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.028, 10, 24), darkMat);
+  rim.rotation.x = Math.PI / 2;
+  const topMark = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.06), redMat); topMark.position.set(0.21, 0, 0);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.045, 12), chromeMat);
+  const spoke1 = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.024, 0.38), darkMat);
+  const spoke2 = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.024, 0.04), darkMat); spoke2.position.x = -0.1;
+  wheelSpin.add(rim, topMark, hub, spoke1, spoke2);
+  wheelColumn.add(shaft, wheelSpin);
+  group.add(wheelColumn);
+
+  // Tier 1+: Roll-Cage A-Pillars + V8 Supercharger Blower poking out of the hood!
+  const t1Grp = new THREE.Group();
+  for (const pz of [-0.56, 0.56]) {
+    const pA = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 1.05, 8), darkMat);
+    pA.position.set(0.32, 1.48, pz); pA.rotation.z = 0.32;
+    t1Grp.add(pA);
+  }
+  const topBar = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 1.16, 8), darkMat);
+  topBar.rotation.x = Math.PI / 2; topBar.position.set(0.15, 1.96, 0);
+  const blower = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.2, 0.34), chromeMat); blower.position.set(1.06, 1.12, 0);
+  const scoop = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.28), redMat); scoop.position.set(1.26, 1.17, 0);
+  t1Grp.add(topBar, blower, scoop);
+  t1Grp.visible = false;
+  group.add(t1Grp);
+
+  // Tier 2+: Spiked V-Plow tips peeking out front + glowing cyan windshield brow!
+  const t2Grp = new THREE.Group();
+  const visorBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 1.1), new THREE.MeshBasicMaterial({ color: new THREE.Color(0x22d3ee).multiplyScalar(1.5), toneMapped: false }));
+  visorBar.position.set(0.18, 1.91, 0);
+  t2Grp.add(visorBar);
+  for (let i = -2; i <= 2; i++) {
+    const sp = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.38, 6), chromeMat);
+    sp.rotation.z = -Math.PI / 2; sp.position.set(1.88 - Math.abs(i) * 0.06, 0.86, i * 0.28);
+    t2Grp.add(sp);
+  }
+  t2Grp.visible = false;
+  group.add(t2Grp);
+
+  // Tier 3: Golden Apex Trim + Plasma Hood Rails!
+  const t3Grp = new THREE.Group();
+  for (const rz of [-0.46, 0.46]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.045, 0.055), goldMat); rail.position.set(1.08, 1.07, rz);
+    const glow = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.025, 0.03), new THREE.MeshBasicMaterial({ color: new THREE.Color(0x22d3ee).multiplyScalar(1.7), toneMapped: false }));
+    glow.position.set(1.08, 1.095, rz);
+    t3Grp.add(rail, glow);
+  }
+  t3Grp.visible = false;
+  group.add(t3Grp);
+
+  // Right-Fender Mounted Aiming Cannon (tracks crosshair pitch/yaw & flashes!)
+  const gunMount = new THREE.Group();
+  gunMount.position.set(0.95, 1.10, 0.56);
+  const gunPivot = new THREE.Group();
+  const gunSlot = new THREE.Group();
+  gunPivot.add(gunSlot);
+  const cockFlashMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe066).multiplyScalar(2.0), transparent: true, opacity: 0.95, toneMapped: false });
+  const cockFlash = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), cockFlashMat);
+  cockFlash.position.set(0.75, 0.04, 0); cockFlash.visible = false;
+  gunPivot.add(cockFlash);
+  gunMount.add(gunPivot);
+  group.add(gunMount);
+
+  const cp = { group, bodyMat, wheelSpin, spdGauge, bagGauge, hpGauge, feverGauge, t1Grp, t2Grp, t3Grp, gunPivot, gunSlot, cockFlash, cockFlashMat, gunKind: null, flashT: 0, recoil: 0 };
+  setCockpitGun(cp, 'pistol');
+  return cp;
+}
+
+export function setCockpitGun(cp, kind) {
+  if (!cp || cp.gunKind === kind) return;
+  cp.gunKind = kind;
+  while (cp.gunSlot.children.length) {
+    const c = cp.gunSlot.children[0]; cp.gunSlot.remove(c);
+    c.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+  }
+  const gun = createGun3D(kind);
+  gun.scale.setScalar(1.15);
+  cp.gunSlot.add(gun);
+}

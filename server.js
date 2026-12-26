@@ -39,14 +39,14 @@ const CFG = {
     turret: { name: 'Roof Auto-Turret',     icon: '🤖', desc: 'Auto-aiming rooftop gun on your car',         base: 180, mult: 1.9,  max: 10 }
   },
   weapons: {
-    pistol:  { name: 'Ranch Blaster',         icon: '🔫', desc: 'Reliable rapid sidearm (Free starter!)',        unlockCost: 0,     gemCost: 0,  base: 40,   mult: 1.72, max: 10, dmg: 18,  cd: 300, spd: 34, pellets: 1, spread: 0.02, splash: 0,   life: 1.3 },
-    shotgun: { name: 'Turf Scattergun',       icon: '💥', desc: '5-pellet close-range bandit shredder',          unlockCost: 120,   gemCost: 0,  base: 90,   mult: 1.78, max: 10, dmg: 13,  cd: 640, spd: 30, pellets: 5, spread: 0.16, splash: 0,   life: 0.9 },
-    rifle:   { name: 'Pulse Rifle',           icon: '⚡', desc: 'High-velocity full-auto laser carbine',         unlockCost: 420,   gemCost: 0,  base: 220,  mult: 1.82, max: 10, dmg: 22,  cd: 130, spd: 44, pellets: 1, spread: 0.03, splash: 0,   life: 1.2 },
-    plasma:  { name: 'Alien Plasma Cannon',   icon: '☄️', desc: 'Explosive splash orbs that melt UFOs',          unlockCost: 1500,  gemCost: 0,  base: 600,  mult: 1.9,  max: 10, dmg: 78,  cd: 800, spd: 26, pellets: 1, spread: 0.01, splash: 2.8, life: 1.5 },
-    flamer:  { name: 'Blaze Flamethrower',    icon: '🔥', desc: 'Rapid fiery torrent that scorches swarms',      unlockCost: 900,   gemCost: 0,  base: 380,  mult: 1.82, max: 10, dmg: 15,  cd: 85,  spd: 23, pellets: 2, spread: 0.18, splash: 1.4, life: 0.42 },
-    cryo:    { name: 'Cryo Freeze Ray',       icon: '❄️', desc: 'Chilling frost beam that slows & freezes foes', unlockCost: 3200,  gemCost: 4,  base: 900,  mult: 1.88, max: 10, dmg: 32,  cd: 210, spd: 38, pellets: 1, spread: 0.02, splash: 1.2, life: 1.2, freeze: 2.6 },
-    railgun: { name: 'Hyper Railgun',         icon: '🌩️', desc: 'Piercing supersonic bolt — melts boss armor',   unlockCost: 8500,  gemCost: 10, base: 1800, mult: 1.92, max: 10, dmg: 155, cd: 760, spd: 72, pellets: 1, spread: 0.005, splash: 0,  life: 1.1, pierce: true },
-    rocket:  { name: 'Swarm Rocket Launcher', icon: '🚀', desc: 'Homing high-explosive missiles with huge blast', unlockCost: 22000, gemCost: 20, base: 3400, mult: 1.95, max: 10, dmg: 210, cd: 860, spd: 28, pellets: 1, spread: 0.04, splash: 3.8, life: 1.8, homing: true }
+    pistol:  { name: 'Ranch Blaster',         icon: '🔫', desc: 'Reliable rapid sidearm (Free starter!)',        unlockCost: 0,     gemCost: 0,  base: 40,   mult: 1.72, max: 10, dmg: 18,  cd: 260, spd: 38, pellets: 1, spread: 0.02, splash: 0,   life: 1.3, mag: 12, reload: 1150 },
+    shotgun: { name: 'Turf Scattergun',       icon: '💥', desc: '5-pellet close-range bandit shredder',          unlockCost: 120,   gemCost: 0,  base: 90,   mult: 1.78, max: 10, dmg: 13,  cd: 620, spd: 32, pellets: 5, spread: 0.16, splash: 0,   life: 0.9, mag: 6,  reload: 1650 },
+    rifle:   { name: 'Pulse Rifle',           icon: '⚡', desc: 'High-velocity full-auto laser carbine',         unlockCost: 420,   gemCost: 0,  base: 220,  mult: 1.82, max: 10, dmg: 22,  cd: 125, spd: 48, pellets: 1, spread: 0.03, splash: 0,   life: 1.2, mag: 30, reload: 1550 },
+    plasma:  { name: 'Alien Plasma Cannon',   icon: '☄️', desc: 'Explosive splash orbs that melt UFOs',          unlockCost: 1500,  gemCost: 0,  base: 600,  mult: 1.9,  max: 10, dmg: 78,  cd: 780, spd: 28, pellets: 1, spread: 0.01, splash: 2.8, life: 1.5, mag: 8,  reload: 1850 },
+    flamer:  { name: 'Blaze Flamethrower',    icon: '🔥', desc: 'Rapid fiery torrent that scorches swarms',      unlockCost: 900,   gemCost: 0,  base: 380,  mult: 1.82, max: 10, dmg: 15,  cd: 85,  spd: 24, pellets: 2, spread: 0.18, splash: 1.4, life: 0.44, mag: 45, reload: 1700 },
+    cryo:    { name: 'Cryo Freeze Ray',       icon: '❄️', desc: 'Chilling frost beam that slows & freezes foes', unlockCost: 3200,  gemCost: 4,  base: 900,  mult: 1.88, max: 10, dmg: 32,  cd: 210, spd: 42, pellets: 1, spread: 0.02, splash: 1.2, life: 1.2, freeze: 2.6, mag: 20, reload: 1500 },
+    railgun: { name: 'Hyper Railgun',         icon: '🌩️', desc: 'Piercing supersonic bolt — melts boss armor',   unlockCost: 8500,  gemCost: 10, base: 1800, mult: 1.92, max: 10, dmg: 155, cd: 740, spd: 82, pellets: 1, spread: 0.004, splash: 0, life: 1.1, pierce: true, mag: 5, reload: 1950 },
+    rocket:  { name: 'Swarm Rocket Launcher', icon: '🚀', desc: 'Homing high-explosive missiles with huge blast', unlockCost: 22000, gemCost: 20, base: 3400, mult: 1.95, max: 10, dmg: 210, cd: 860, spd: 30, pellets: 1, spread: 0.03, splash: 3.8, life: 1.8, homing: true, mag: 4, reload: 2100 }
   },
   skills: {
     magnet:  { name: 'Turbo Vacuum Vortex', icon: '🧲', desc: 'Pulls all nearby loot & instantly mows a huge vortex!', gemBase: 3, coinBase: 250, max: 5, cd: 14000 },
@@ -462,6 +462,19 @@ function summonActBoss(r, pr, isRematch = false) {
   return b;
 }
 
+function isHeadshot(e, by) {
+  if (e.type === 'thief') return by >= 1.2 && by <= 2.05;
+  if (e.type === 'alien' || e.type === 'nightstalker') return by >= 1.26 && by <= 2.35;
+  if (e.type === 'ufo') return by >= 3.75 && by <= 5.1;
+  if (e.type === 'boss_bandit') return by >= 2.15 && by <= 4.1;
+  if (e.type === 'boss_goliath') return by >= 2.45 && by <= 4.3;
+  if (e.type === 'boss_dread') return by >= 4.45 && by <= 6.3;
+  if (e.type === 'boss_leviathan') return by >= 3.55 && by <= 6.2;
+  if (e.type === 'pylon') return by >= 2.4 && by <= 4.1;
+  if (e.type === 'convoy') return by >= 1.65 && by <= 3.3;
+  return false;
+}
+
 function fireBullet(r, fromPlayer, ownerId, gunIdx, ox, oy, oz, dx, dy, dz, spd, dmg, splash, life, extra = {}) {
   const l = Math.hypot(dx, dy, dz) || 1;
   const vx = (dx / l) * spd, vy = (dy / l) * spd, vz = (dz / l) * spd;
@@ -619,6 +632,7 @@ function onMessage(conn, raw) {
       if (pointZone(x, y) > unlocked(r)) return;
       p.a = isFinite(a) ? a : 0;
       p.boost = !!m.boost;
+      p.jy = isFinite(+m.jy) ? Math.max(0, Math.min(4, +m.jy)) : 0;
       if (m.mounted !== undefined) p.mounted = !!m.mounted;
       if (p.mounted !== false) {
         p.riding = 0; p.x = x; p.y = y; p.mx = x; p.my = y; p.ma = p.a;
@@ -907,16 +921,19 @@ function onMessage(conn, raw) {
       if (!isFinite(tx) || !isFinite(ty) || !isFinite(tz)) return;
       p.lastShoot = now;
       const ox = p.x / CELL, oz = p.y / CELL;
-      const oy = p.riding ? 1.7 : (p.mounted ? 1.35 : 1.15);
+      const defaultOy = p.riding ? 1.75 : (p.mounted ? 1.42 : 1.48 + (p.jy || 0));
+      const oy = isFinite(+m.oy) ? Math.max(0.4, Math.min(5.2, +m.oy)) : defaultOy;
       const dx = tx - ox, dy = ty - oy, dz = tz - oz;
       const baseAng = Math.atan2(dz, dx);
       const horiz = Math.hypot(dx, dz) || 1;
       const gunIdx = WPK.indexOf(p.gun);
       const dmg = gunDmg(p.gun, p.guns[p.gun] || 1, p.prestige);
+      const spMul = m.ads ? 0.35 : 1.0;
       for (let i = 0; i < w.pellets; i++) {
-        const off = w.pellets === 1 ? (Math.random() - 0.5) * w.spread : ((i / (w.pellets - 1)) - 0.5) * w.spread * 2 + (Math.random() - 0.5) * 0.04;
+        const off = w.pellets === 1 ? (Math.random() - 0.5) * w.spread * spMul : ((i / (w.pellets - 1)) - 0.5) * w.spread * 2 * spMul + (Math.random() - 0.5) * 0.04 * spMul;
         const a = baseAng + off;
-        fireBullet(r, true, p.id, gunIdx, ox, oy, oz, Math.cos(a) * horiz, dy, Math.sin(a) * horiz, w.spd, dmg, w.splash, w.life || 1.3, { freeze: w.freeze, pierce: w.pierce, homing: w.homing });
+        const pitchOff = w.pellets > 1 ? (Math.random() - 0.5) * w.spread * horiz * 0.65 * spMul : 0;
+        fireBullet(r, true, p.id, gunIdx, ox, oy, oz, Math.cos(a) * horiz, dy + pitchOff, Math.sin(a) * horiz, w.spd, dmg, w.splash, w.life || 1.3, { freeze: w.freeze, pierce: w.pierce, homing: w.homing });
       }
       break;
     }
@@ -1426,18 +1443,27 @@ setInterval(() => {
       if (!hit && b.fromPlayer) {
         for (const e of [...r.enemies.values()]) {
           if (b.hitIds && b.hitIds.has(e.id)) continue;
-          const rad = e.isBoss ? 2.4 : (e.type === 'ufo' || e.type === 'convoy') ? 1.85 : 1.05;
-          const ey = (e.type === 'ufo' || e.type === 'boss_dread') ? 3.5 : 1.1;
+          const rad = e.isBoss ? 2.6 : (e.type === 'ufo' || e.type === 'convoy') ? 1.95 : 1.1;
+          const ey = e.type === 'boss_dread' ? 4.3 : e.type === 'ufo' ? 3.7 : e.type === 'boss_leviathan' ? 3.0 : e.isBoss ? 1.9 : 1.15;
           const dx = b.x - e.x, dy = b.y - ey, dz = b.z - e.z;
-          if (dx * dx + dy * dy * 0.4 + dz * dz <= rad * rad) {
+          const yScale = e.isBoss ? 0.25 : 0.35;
+          if (dx * dx + dy * dy * yScale + dz * dz <= rad * rad) {
+            const crit = b.gunIdx <= 7 && !bossShielded(r, e) && isHeadshot(e, b.y);
+            const finalDmg = crit ? Math.round(b.dmg * 2.0) : b.dmg;
+            const shooter = r.players.get(b.ownerId);
             if (b.splash > 0) {
               hit = true;
               for (const oe of [...r.enemies.values()]) {
-                if (Math.hypot(oe.x - b.x, oe.z - b.z) <= b.splash) damageEnemy(r, oe, b.dmg, b.ownerId, now, { freeze: b.freeze });
+                if (Math.hypot(oe.x - b.x, oe.z - b.z) <= b.splash) {
+                  damageEnemy(r, oe, oe.id === e.id ? finalDmg : b.dmg, b.ownerId, now, { freeze: b.freeze });
+                }
               }
+              if (shooter && shooter.conn) shooter.conn.send({ t: 'fx', k: 'hit', wx: +e.x.toFixed(1), wy: +b.y.toFixed(1), wz: +e.z.toFixed(1), dmg: finalDmg, crit, shielded: bossShielded(r, e) });
               break;
             } else {
-              damageEnemy(r, e, b.dmg, b.ownerId, now, { freeze: b.freeze });
+              const sh = bossShielded(r, e);
+              damageEnemy(r, e, finalDmg, b.ownerId, now, { freeze: b.freeze });
+              if (shooter && shooter.conn) shooter.conn.send({ t: 'fx', k: 'hit', wx: +e.x.toFixed(1), wy: +b.y.toFixed(1), wz: +e.z.toFixed(1), dmg: sh ? 0 : finalDmg, crit, shielded: sh });
               if (b.pierce) { b.hitIds.add(e.id); }
               else { hit = true; break; }
             }
@@ -1493,9 +1519,9 @@ setInterval(() => {
         p.mounted !== false ? 1 : 0, Math.round(p.mx), Math.round(p.my), +(p.ma || 0).toFixed(2),
         carTier(p), p.up.turret || 0, Math.max(0, WPK.indexOf(p.gun)),
         p.riding || 0, +(p.hp / maxHp(p)).toFixed(2), p.boost ? 1 : 0,
-        // Extended fields (index 16+): fever, harvestDrone, laserDrone, hatIdx, trailIdx
+        // Extended fields (index 16+): fever, harvestDrone, laserDrone, hatIdx, trailIdx, jumpY
         p.feverUntil > now ? 1 : 0, p.drones.harvest || 0, p.drones.laser || 0,
-        Math.max(0, HATK.indexOf(p.hat)), Math.max(0, TRAILK.indexOf(p.trail))
+        Math.max(0, HATK.indexOf(p.hat)), Math.max(0, TRAILK.indexOf(p.trail)), +(p.jy || 0).toFixed(2)
       ]);
     }
     const es = [...r.enemies.values()].map(e => [

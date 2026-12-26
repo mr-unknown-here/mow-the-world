@@ -566,5 +566,42 @@ export function sfx(name) {
     case 'type':
       tone(520 + Math.random() * 220, 0.025, 'triangle', 0.02);
       break;
+    case 'hitmarker':
+      // Crisp tight PC FPS body hit tick
+      tone(1650, 0.032, 'triangle', 0.095, 0, 1180);
+      noiseBurst(0.024, 0.075, 'highpass', 2400, 1.2);
+      break;
+    case 'headshot':
+      // Unmistakable bright metallic double-ding for 2x Critical Headshot!
+      tone(1980, 0.085, 'sine', 0.14, 0, 2640);
+      tone(2960, 0.13, 'triangle', 0.13, 0.03, 3520);
+      noiseBurst(0.035, 0.11, 'bandpass', 3800, 1.8);
+      break;
+    case 'reloadStart':
+      // Magazine release click & slide out
+      tone(420, 0.05, 'square', 0.07, 0, 240, 1600);
+      noiseBurst(0.06, 0.06, 'bandpass', 1800, 1.5, 0.03, 900);
+      break;
+    case 'reloadEnd':
+      // Fresh mag slap + punchy bolt rack!
+      tone(310, 0.05, 'triangle', 0.1, 0, 520);
+      noiseBurst(0.045, 0.09, 'bandpass', 2600, 1.4, 0.05);
+      tone(780, 0.07, 'sawtooth', 0.08, 0.09, 1120, 2200);
+      break;
+    case 'empty':
+      tone(920, 0.028, 'square', 0.06, 0, 620, 1800);
+      break;
+    case 'jump':
+      tone(165, 0.11, 'sine', 0.075, 0, 340);
+      noiseBurst(0.07, 0.04, 'bandpass', 900, 1.0, 0, 1500);
+      break;
+    case 'land':
+      tone(105, 0.09, 'triangle', 0.11, 0, 48);
+      noiseBurst(0.06, 0.08, 'lowpass', 480, 0.9);
+      break;
+    case 'footstep':
+      noiseBurst(0.032, 0.038, 'bandpass', 540 + Math.random() * 240, 0.9);
+      tone(95 + Math.random() * 25, 0.03, 'sine', 0.03, 0, 62);
+      break;
   }
 }
