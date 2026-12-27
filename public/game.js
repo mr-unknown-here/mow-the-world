@@ -6,6 +6,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { initAudio, sfx, setMusicEnabled, setSfxEnabled, isMusicEnabled, isSfxEnabled, setAudioMood, updateEngineAudio } from './audio.js';
 import { PBR } from './pbr.js';
+import { createSunGodRays } from './volumetrics.js';
 import { TEX, makeLabelSprite, createValleyEnvMap, createSkyAtmosphere, createAtmosphereMotes, buildBiomeFlora, createCharacter3D, setCharGun, setCharHat, createVehicle3D, createEnemy3D, createPickup3D, createGadget3D, createHazard3D, buildSceneryModels, buildHomesteadModels, createFirstPersonHands3D, setFPGun, createCockpit3D, setCockpitGun } from './models.js';
 
 // ================= Mow The World – 3D Co-op Mowing & Defense =================
@@ -103,7 +104,7 @@ let fpFov = Math.max(65, Math.min(100, +(lsGet('mtw_fov') || 76)));
 let fpInvertY = lsGet('mtw_invy') === '1';
 let pointerLocked = false, unlockIntent = false, pauseOpen = false;
 let ads = false, adsBlend = 0, fpRecoil = 0, fpRecoilPitch = 0, fpSwayX = 0, fpSwayY = 0, fpBobPhase = 0, fpSwapT = 0, landDip = 0, stepDist = 0;
-let magAmmo = {}, reloadState = null, autoReloadTimer = 0;
+let magAmmo = {}, reloadState = null, autoReloadTimer = 0, lastEquippedGun = 'pistol', lastHolsterWarn = 0;
 let hitmarker = { t: 0, crit: false, shielded: false };
 let fpHands = null, cockpit = null;
 let lastRainbowT = 0, lastU = -1, lastF = -1;
@@ -263,7 +264,9 @@ function getAmmo(k) {
 }
 function startReload() {
   if (!joined || !you || cine || activeStation || pauseOpen || reloadState) return;
-  const k = you.gun, maxM = getWeaponMag(k);
+  const k = you.gun;
+  if (!k || k === 'none') return;
+  const maxM = getWeaponMag(k);
   if (getAmmo(k) >= maxM) return;
   const dur = (cfg.weapons && cfg.weapons[k] && cfg.weapons[k].reload) || 1400;
   reloadState = { gun: k, start: performance.now(), dur };
@@ -271,9 +274,31 @@ function startReload() {
   sfx('reloadStart');
   renderAmmo();
 }
+function unequipWeaponLocal() {
+  if (!you || you.gun === 'none') return;
+  if (you.gun && WPK.includes(you.gun)) lastEquippedGun = you.gun;
+  reloadState = null; autoReloadTimer = 0; ads = false;
+  fpSwapT = 1.0;
+  send({ t: 'equip', k: 'none' });
+  sfx('blip');
+}
+function toggleHolster() {
+  if (!you || !you.guns) return;
+  if (you.gun === 'none') {
+    const draw = (lastEquippedGun && you.guns[lastEquippedGun] && you.guns[lastEquippedGun].lvl > 0)
+      ? lastEquippedGun
+      : (WPK.find(k => you.guns[k] && you.guns[k].lvl > 0) || 'pistol');
+    equipWeaponLocal(draw);
+  } else {
+    unequipWeaponLocal();
+  }
+}
 function equipWeaponLocal(k) {
-  if (!you || !you.guns || !you.guns[k] || you.guns[k].lvl <= 0) return;
-  if (you.gun === k) return;
+  if (!you || !you.guns) return;
+  if (k === 'none') { unequipWeaponLocal(); return; }
+  if (!you.guns[k] || you.guns[k].lvl <= 0) return;
+  if (you.gun === k) { unequipWeaponLocal(); return; }
+  lastEquippedGun = k;
   reloadState = null; autoReloadTimer = 0;
   fpSwapT = 1.0;
   send({ t: 'equip', k });
@@ -281,16 +306,28 @@ function equipWeaponLocal(k) {
 }
 function cycleWeapon(dir) {
   if (!you || !you.guns) return;
-  const owned = WPK.filter(k => you.guns[k] && you.guns[k].lvl > 0);
-  if (owned.length <= 1) return;
-  const idx = owned.indexOf(you.gun);
-  const next = owned[(idx + dir + owned.length) % owned.length];
-  equipWeaponLocal(next);
+  const slots = ['none', ...WPK.filter(k => you.guns[k] && you.guns[k].lvl > 0)];
+  if (slots.length <= 1) return;
+  const cur = you.gun || 'none';
+  const idx = Math.max(0, slots.indexOf(cur));
+  const next = slots[(idx + dir + slots.length) % slots.length];
+  if (next === 'none') unequipWeaponLocal();
+  else equipWeaponLocal(next);
 }
 function renderAmmo() {
   const box = $('ammoBox');
   if (!box || !you || !cfg.weapons) return;
-  const k = you.gun || 'pistol', w = cfg.weapons[k] || { icon: '🔫', name: 'Blaster' };
+  const k = you.gun || 'none';
+  if (k === 'none') {
+    $('ammoGun').textContent = '✋ Hands Free';
+    $('ammoState').textContent = 'Holstered';
+    $('ammoCur').textContent = '—';
+    $('ammoMax').textContent = '—';
+    $('reloadBar').style.width = '0%';
+    box.classList.remove('reloading', 'low');
+    return;
+  }
+  const w = cfg.weapons[k] || { icon: '🔫', name: 'Blaster' };
   const maxM = getWeaponMag(k), cur = getAmmo(k);
   $('ammoGun').textContent = `${w.icon} ${w.name}`;
   if (reloadState && reloadState.gun === k) {
@@ -465,8 +502,9 @@ function handle(m) {
         if (!o) {
           const info = meta.get(id);
           const col = info ? info.color : '#999999', nm = info ? info.name : '?';
+          const gKind = gIdx < 0 ? 'none' : (WPK[gIdx] || 'pistol');
           const mower = createVehicle3D(col, nm, false);
-          const char = createCharacter3D(col, nm, { hasTag: true, hat: HATK[hatIdx] || 'cap', backpack: true, gun: WPK[gIdx] || 'pistol' });
+          const char = createCharacter3D(col, nm, { hasTag: true, hat: HATK[hatIdx] || 'cap', backpack: true, gun: gKind });
           setCharHat(mower.driverGroup, HATK[hatIdx] || 'cap');
           char.group.visible = false;
           scene.add(mower.group); scene.add(char.group);
@@ -477,7 +515,7 @@ function handle(m) {
         o.mounted = !!mnt; o.tmx = mx; o.tmy = my; o.tma = ma;
         o.carTier = cTier; o.turret = tur; o.riding = riding; o.hpFrac = hpFrac; o.boost = !!boost;
         o.fever = !!fever; o.hDr = hDr; o.lDr = lDr; o.trIdx = trIdx; o.tjy = jy;
-        if (o.gunIdx !== gIdx) { o.gunIdx = gIdx; setCharGun(o.char, WPK[gIdx] || 'pistol'); }
+        if (o.gunIdx !== gIdx) { o.gunIdx = gIdx; setCharGun(o.char, gIdx < 0 ? 'none' : (WPK[gIdx] || 'pistol')); }
         if (o.hatIdx !== hatIdx) { o.hatIdx = hatIdx; const ht = HATK[hatIdx] || 'cap'; setCharHat(o.char, ht); setCharHat(o.mower.driverGroup, ht); }
       }
       for (const id of [...others.keys()]) {
@@ -608,6 +646,8 @@ function handle(m) {
         me.riding = you.riding || 0;
         if (me.riding) me.mounted = false;
       }
+      if (you.gun && you.gun !== 'none') lastEquippedGun = you.gun;
+      if (you.gun === 'none') ads = false;
       if (myChar && prevGun !== you.gun) {
         setCharGun(myChar, you.gun);
         if (fpHands) setFPGun(fpHands, you.gun);
@@ -829,11 +869,17 @@ function renderStats() {
 
 function renderGunBar() {
   if (!you || !you.guns || !cfg.weapons) return;
-  $('gunBar').innerHTML = WPK.map((k, i) => {
+  const holstered = you.gun === 'none';
+  const holsterSlot = `<div class="gslot holster ${holstered ? 'on' : ''}" data-gun="none" title="Holster / Hands Free [X or 0]">
+    <span class="gi">✋</span>
+    <span>Hands</span>
+    <span class="gk">[X]</span>
+  </div>`;
+  $('gunBar').innerHTML = holsterSlot + WPK.map((k, i) => {
     const w = cfg.weapons[k], g = you.guns[k];
     const owned = g && g.lvl > 0;
     const active = you.gun === k;
-    return `<div class="gslot ${active ? 'on' : ''} ${owned ? '' : 'locked'}" data-gun="${k}" title="${esc(w.name)}">
+    return `<div class="gslot ${active ? 'on' : ''} ${owned ? '' : 'locked'}" data-gun="${k}" title="${esc(w.name)}${active ? ' (Click again to Unequip)' : ''}">
       <span class="gi">${w.icon}</span>
       <span>${owned ? 'Lv' + g.lvl : '🔒'}</span>
       <span class="gk">[${i + 1}]</span>
@@ -841,7 +887,8 @@ function renderGunBar() {
   }).join('');
   $('gunBar').querySelectorAll('.gslot').forEach(el => el.addEventListener('click', () => {
     const k = el.dataset.gun;
-    if (you.guns[k] && you.guns[k].lvl > 0) equipWeaponLocal(k);
+    if (k === 'none') toggleHolster();
+    else if (you.guns[k] && you.guns[k].lvl > 0) equipWeaponLocal(k);
     else showBanner('Visit 🔫 Sgt. Rex\'s Armory (NW Plaza) to unlock!', 2400);
   }));
 }
@@ -900,7 +947,10 @@ function buildArmory() {
       $('npcLine').textContent = REX_BUY_LINES[Math.floor(Math.random() * REX_BUY_LINES.length)];
       if (me) spawnSparkBurst(me.x / C, 1.0, me.y / C, 16);
     });
-    d.querySelector('.equip-btn').addEventListener('click', () => { send({ t: 'equip', k }); sfx('blip'); });
+    d.querySelector('.equip-btn').addEventListener('click', () => {
+      if (you && you.gun === k) unequipWeaponLocal();
+      else equipWeaponLocal(k);
+    });
     el.appendChild(d);
     armEls[k] = { lv: d.querySelector('.lv'), pips: d.querySelector('.lvl-pips'), ds: d.querySelector('.ds'), buy: d.querySelector('.buy-btn'), eq: d.querySelector('.equip-btn'), w };
   }
@@ -930,8 +980,8 @@ function updateArmory() {
       e.ds.textContent = g.nxtDmg ? `${e.w.desc}: ${g.dmg} → ${g.nxtDmg} dmg` : `${e.w.desc}: ${g.dmg} dmg`;
       if (g.lvl < g.max) { e.buy.textContent = `Upgrade · 💰${fmt(g.cost)}`; e.buy.disabled = you.coins < g.cost; e.buy.classList.remove('maxed'); }
       else { e.buy.textContent = 'MAXED'; e.buy.disabled = true; e.buy.classList.add('maxed'); }
-      e.eq.classList.toggle('hidden', you.gun === k);
-      e.eq.textContent = 'Equip';
+      e.eq.classList.remove('hidden');
+      e.eq.textContent = you.gun === k ? '✋ Unequip (Holster)' : 'Equip';
     }
   }
 }
@@ -1244,6 +1294,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyL' && !e.repeat) { cycleSkyPref(); return; }
   if (e.code === 'KeyM' && !e.repeat) { setMusicEnabled(!isMusicEnabled()); updateAudioBtns(); return; }
   if (e.code === 'KeyR' && !e.repeat) { startReload(); return; }
+  if ((e.code === 'KeyX' || e.code === 'Digit0') && !e.repeat) { toggleHolster(); return; }
   if (e.code === 'KeyQ' && !e.repeat) { if (camMode === 0) { triggerActiveSkill(); return; } }
   if (e.code === 'KeyT' && !e.repeat) { quickDeployTurret(); return; }
   if (e.code === 'KeyF' && !e.repeat) { if (!activeStation) toggleMount(); return; }
@@ -1277,7 +1328,7 @@ cv.addEventListener('pointerdown', e => {
 
   if (camMode === 0) {
     if (e.button === 2) {
-      ads = true; renderAmmo();
+      if (you && you.gun && you.gun !== 'none') { ads = true; renderAmmo(); }
       if (!pointerLocked) { orbitDrag = { x: e.clientX, y: e.clientY, id: e.pointerId }; try { cv.setPointerCapture(e.pointerId); } catch {} }
       return;
     }
@@ -1377,6 +1428,11 @@ function castAimRay() {
 
 function tryFireWeapon() {
   if (!joined || !you || !me || cine || activeStation || pauseOpen) return;
+  if (!you.gun || you.gun === 'none') {
+    const now = performance.now();
+    if (now - lastHolsterWarn > 1800) { lastHolsterWarn = now; showBanner('✋ Gun holstered — press [X] or [1-8] to draw!', 1500); }
+    return;
+  }
   const w = cfg.weapons[you.gun]; if (!w) return;
   if (reloadState) return;
   if (getAmmo(you.gun) <= 0) { sfx('empty'); startReload(); return; }
@@ -1544,12 +1600,15 @@ function applyGraphicsQuality(q) {
   carHeadlight.castShadow = (q === 'high' || q === 'ultra');
   if (bloomPass) bloomPass.enabled = bloomOn && (q === 'high' || q === 'ultra');
   if (gradePass) gradePass.enabled = q !== 'low';
+  if (typeof applySkyLights === 'function') applySkyLights();
   if (typeof resize === 'function') resize();
 }
 
 const envMaps = {};
 const skyAtmo = createSkyAtmosphere(W, H);
 scene.add(skyAtmo.group);
+const sunRays = createSunGodRays(W, H);
+scene.add(sunRays.group);
 const motes = createAtmosphereMotes(W, H);
 scene.add(motes.mesh);
 
@@ -1603,7 +1662,7 @@ let sceneryGroup = new THREE.Group(); scene.add(sceneryGroup);
 let floraGroup = new THREE.Group(); scene.add(floraGroup);
 let townGroup = new THREE.Group(); scene.add(townGroup);
 let siloBorderMat = null, siloCoinMesh = null, siloSign = null, wrenchMesh = null, radarMesh = null, hqGlobeMesh = null, labHelixMesh = null, bellPivot = null, monumentGroup = null, meteorMesh = null;
-let meteorLight = null, lanternLights = [], lampGlowMat = null, windmillBlades = null, floraRefs = { crystalMat: null, emberMat: null, prismMat: null };
+let meteorLight = null, lanternLights = [], lanternCones = [], lampGlowMat = null, windmillBlades = null, floraRefs = { crystalMat: null, emberMat: null, prismMat: null };
 let ringGarage = null, ringArmory = null, ringHQ = null, ringLab = null;
 let npcGus = null, npcRex = null, npcFlora = null, npcBarnaby = null, npcSprout = null;
 let myMower = null, myChar = null, bagArrow = null, parkedTag = null;
@@ -1627,12 +1686,13 @@ function disposeObj3D(obj) {
   });
 }
 
-function animateChar(ch, mode, phase) {
+function animateChar(ch, mode, phase, dt = 0.016, lookTarget = null) {
   if (!ch) return;
   if (mode === 'walk') {
     const s = Math.sin(phase) * 0.72;
     ch.legL.rotation.z = s; ch.legR.rotation.z = -s;
-    ch.armL.rotation.z = -s * 0.85; ch.armR.rotation.z = 1.05; // keep gun angled forward while running
+    ch.armL.rotation.z = -s * 0.85;
+    ch.armR.rotation.z = ch.hasGun ? 1.05 : s * 0.85; // natural two-arm swing when gun is holstered!
     ch.rig.position.y = Math.abs(Math.sin(phase)) * 0.07;
   } else if (mode === 'sit') {
     ch.legL.rotation.z = 1.45; ch.legR.rotation.z = 1.45; ch.armL.rotation.z = 0.25; ch.armR.rotation.z = 0.25; ch.rig.position.y = -0.22;
@@ -1640,8 +1700,24 @@ function animateChar(ch, mode, phase) {
     ch.legL.rotation.z = 0; ch.legR.rotation.z = 0; ch.armL.rotation.z = 0.08; ch.armR.rotation.z = 2.4 + Math.sin(T * 7) * 0.35; ch.rig.position.y = Math.sin(T * 2.5) * 0.02;
   } else {
     ch.legL.rotation.z = 0; ch.legR.rotation.z = 0; ch.armL.rotation.z = Math.sin(T * 2) * 0.05;
-    ch.armR.rotation.z = ch.gunAnchor.children.length ? 1.25 : -Math.sin(T * 2) * 0.05;
+    ch.armR.rotation.z = ch.hasGun ? 1.25 : -Math.sin(T * 2) * 0.05;
     ch.rig.position.y = Math.sin(T * 2.4) * 0.02;
+  }
+  // Natural stylized blinking eyelids + friendly NPC head turn!
+  if (ch.blinkLids && ch.blinkLids.length) {
+    ch.blinkTimer = (ch.blinkTimer || 2.5) - dt;
+    if (ch.blinkTimer < -0.14) ch.blinkTimer = 2.2 + Math.random() * 3.4;
+    const blinkAmt = ch.blinkTimer < 0 ? Math.sin((-ch.blinkTimer / 0.14) * Math.PI) : 0;
+    const lidScale = 0.12 + blinkAmt * 0.98;
+    for (const lid of ch.blinkLids) lid.scale.y = lidScale;
+  }
+  if (ch.headPivot) {
+    let tgtY = Math.sin(T * 1.1 + (ch.group.id % 7)) * 0.08;
+    if (lookTarget) {
+      const angTo = Math.atan2(lookTarget.z - ch.group.position.z, lookTarget.x - ch.group.position.x);
+      tgtY = clamp(wrapAngle(-angTo - ch.group.rotation.y), -0.68, 0.68);
+    }
+    ch.headPivot.rotation.y = lerp(ch.headPivot.rotation.y, tgtY, Math.min(1, dt * 6));
   }
 }
 function updateCharIdentity(ch, color, name) {
@@ -1684,7 +1760,13 @@ function applyVehicleVisuals(m, wx, wz, a, bagRatio, radius, wheelSpin, bladeSpi
   m.tier3Grp.visible = cTier >= 3;
   m.turretGroup.visible = turretLvl > 0;
   m.flameGroup.visible = (boost || fever) && mounted;
-  if (m.headlightBeams) m.headlightBeams.visible = mounted && skyMode !== 'day';
+  if (m.headlightBeams) {
+    m.headlightBeams.visible = mounted && skyMode !== 'day' && gfxQual !== 'low';
+    if (m.headlightBeams.visible && m.headlightBeams.userData.volMat) {
+      m.headlightBeams.userData.volMat.uniforms.uTime.value = T;
+      m.headlightBeams.userData.volMat.uniforms.uOpacity.value = skyMode === 'night' ? 0.30 : 0.16;
+    }
+  }
   if (m.flameGroup.visible) m.flameGroup.scale.set(0.8 + Math.random() * 0.6, 1, 1);
   if (m.feverAura) {
     m.feverAura.visible = fever && mounted;
@@ -1758,6 +1840,11 @@ function buildScenery() {
 function applySkyLights() {
   const isNight = skyMode === 'night', isSunset = skyMode === 'sunset';
   for (const l of lanternLights) l.intensity = isNight ? 36 : isSunset ? 18 : 0;
+  for (const c of lanternCones) {
+    const op = gfxQual === 'low' ? 0 : isNight ? 0.32 : isSunset ? 0.18 : 0;
+    c.mat.uniforms.uOpacity.value = op;
+    c.mesh.visible = op > 0.005;
+  }
   if (lampGlowMat) lampGlowMat.emissiveIntensity = isNight ? 2.6 : isSunset ? 1.85 : 0.45;
   if (meteorLight) meteorLight.intensity = isNight ? 15 : isSunset ? 8 : 2;
   if (floraRefs.crystalMat) floraRefs.crystalMat.emissiveIntensity = isNight ? 2.1 : isSunset ? 1.55 : 1.05;
@@ -1837,7 +1924,7 @@ function buildHomestead() {
   ringGarage = refs.ringGarage; ringArmory = refs.ringArmory; ringHQ = refs.ringHQ; ringLab = refs.ringLab;
   npcGus = refs.npcGus; npcRex = refs.npcRex; npcFlora = refs.npcFlora; npcBarnaby = refs.npcBarnaby; npcSprout = refs.npcSprout;
   meteorMesh = refs.meteor; meteorLight = refs.meteorLight;
-  lanternLights = refs.lanternLights || []; lampGlowMat = refs.lampGlow; windmillBlades = refs.windmillBlades;
+  lanternLights = refs.lanternLights || []; lanternCones = refs.lanternCones || []; lampGlowMat = refs.lampGlow; windmillBlades = refs.windmillBlades;
   applySkyLights();
   clickTargets = [
     { id: 'garage',  pos: new THREE.Vector3(59.4, 1.8, 48.6), rad: 3.1, ix: 61.1, iz: 48.6, range: 3.1, run: () => { if (me.mounted) toggleMount('garage'); else openStation('garage'); } },
@@ -2066,7 +2153,9 @@ function tickBullets(dt) {
     dirty = true; b.life -= dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
     if (b.life <= 0 || b.y < -0.5) { b.active = false; tmpDummy.position.set(0, -10, 0); tmpDummy.scale.set(0, 0, 0); tmpDummy.updateMatrix(); bulletMesh.setMatrixAt(i, tmpDummy.matrix); continue; }
     const sc = (b.gunIdx === 3 || b.gunIdx === 7) ? 2.15 : (b.gunIdx === 6 || b.gunIdx >= 10) ? 1.65 : b.gunIdx === 4 ? 1.45 : 0.95;
-    tmpDummy.position.set(b.x, b.y, b.z); tmpDummy.scale.set(sc, sc, sc); tmpDummy.updateMatrix(); bulletMesh.setMatrixAt(i, tmpDummy.matrix);
+    // Prevent close-to-lens bullet orbs from clipping the FPS player's camera nose!
+    const nearEye = camMode === 0 && camera.position.distanceToSquared(tmpVec.set(b.x, b.y, b.z)) < 0.72;
+    tmpDummy.position.set(b.x, b.y, b.z); tmpDummy.scale.setScalar(nearEye ? 0 : sc); tmpDummy.updateMatrix(); bulletMesh.setMatrixAt(i, tmpDummy.matrix);
     bulletMesh.setColorAt(i, tmpColor.setHex(BULLET_COLS[b.gunIdx] || 0xffd60a).multiplyScalar(1.65));
   }
   if (dirty) { bulletMesh.instanceMatrix.needsUpdate = true; if (bulletMesh.instanceColor) bulletMesh.instanceColor.needsUpdate = true; }
@@ -2513,13 +2602,21 @@ function update(dt) {
       const bobX = me.grounded ? Math.cos(fpBobPhase) * 0.015 * moveNorm * (1 - adsBlend * 0.85) : 0;
       const bobY = me.grounded ? Math.abs(Math.sin(fpBobPhase)) * 0.017 * moveNorm * (1 - adsBlend * 0.85) : -0.025;
       const aspectFix = clamp(camera.aspect / 1.45, 0.52, 1.0);
+      const isHolstered = fpHands.gunKind === 'none';
       const adsYMap = { pistol: -0.112, shotgun: -0.118, rifle: -0.125, plasma: -0.155, flamer: -0.118, cryo: -0.128, railgun: -0.132, rocket: -0.145 };
       const adsY = adsYMap[fpHands.gunKind] || -0.12;
-      const baseX = lerp(0.22 * aspectFix, 0.0, adsBlend), baseY = lerp(-0.145, adsY, adsBlend), baseZ = lerp(-0.52, -0.34, adsBlend);
+      const baseX = isHolstered ? 0.0 : lerp(0.22 * aspectFix, 0.0, adsBlend);
+      const baseY = isHolstered ? -0.13 : lerp(-0.145, adsY, adsBlend);
+      const baseZ = isHolstered ? -0.44 : lerp(-0.52, -0.34, adsBlend);
       let relY = 0, relRotZ = 0, relRotX = 0;
       const anim = fpHands.anim;
 
-      if (reloadState) {
+      if (isHolstered) {
+        // Natural alternating bare-hand walk & sprint swing when gun is holstered!
+        const sw = me.grounded ? Math.sin(fpBobPhase) * 0.065 * moveNorm : 0;
+        fpHands.armL.position.set(fpHands.armLRest.x, fpHands.armLRest.y + Math.abs(sw) * 0.4, fpHands.armLRest.z + sw);
+        fpHands.armR.position.set(fpHands.armRRest.x, fpHands.armRRest.y + Math.abs(sw) * 0.4, fpHands.armRRest.z - sw);
+      } else if (reloadState) {
         const p = clamp((ts - reloadState.start) / reloadState.dur, 0, 1);
         const env = Math.sin(p * Math.PI);
         // Tactile 3-stage reload lifted cleanly into view: tilt weapon -> pull mag down -> slap fresh mag home!
@@ -2528,7 +2625,10 @@ function update(dt) {
         relRotZ = env * 0.56;
         relRotX = env * 0.18 + slapBump * 1.6;
         const magDrop = p < 0.14 ? 0 : p < 0.48 ? ((p - 0.14) / 0.34) : p < 0.78 ? (1 - (p - 0.48) / 0.30) : 0;
-        if (anim && anim.mag) {
+        if (anim && anim.loadShell) {
+          anim.loadShell.visible = p > 0.15 && p < 0.82;
+          anim.mag.position.y = anim.magRestY - (1 - Math.abs(Math.sin(p * Math.PI * 3))) * 0.12;
+        } else if (anim && anim.mag) {
           anim.mag.position.y = anim.magRestY - magDrop * 0.32;
           anim.mag.rotation.z = -magDrop * 0.35;
         }
@@ -2542,6 +2642,7 @@ function update(dt) {
           anim.slide.position.x = anim.slideRestX - rack * 0.09;
         }
       } else {
+        if (anim && anim.loadShell) anim.loadShell.visible = false;
         if (anim && anim.mag) {
           anim.mag.position.y = lerp(anim.mag.position.y, anim.magRestY, Math.min(1, dt * 16));
           anim.mag.rotation.z = lerp(anim.mag.rotation.z, 0, Math.min(1, dt * 16));
@@ -2562,6 +2663,7 @@ function update(dt) {
           lerp(fpHands.armL.position.y, fpHands.armLRest.y, Math.min(1, dt * 16)),
           lerp(fpHands.armL.position.z, fpHands.armLRest.z + pumpPull * 0.78, Math.min(1, dt * 20))
         );
+        fpHands.armR.position.lerp(fpHands.armRRest, Math.min(1, dt * 16));
       }
 
       // Spinning energy rings (Plasma Cannon) & Cryo frost fins!
@@ -2625,6 +2727,13 @@ function update(dt) {
       }
       if (cockpit.blowerPulley) cockpit.blowerPulley.rotation.x += dt * (4.5 + spdFrac * 24 + (me.boost ? 22 : 0));
       if (cockpit.blowerFlaps) cockpit.blowerFlaps.rotation.z = lerp(cockpit.blowerFlaps.rotation.z, me.boost ? 1.15 : 0.12 + spdFrac * 0.45, Math.min(1, dt * 10));
+      if (cockpit.cockpitBeams) {
+        cockpit.cockpitBeams.visible = skyMode !== 'day' && gfxQual !== 'low';
+        if (cockpit.cockpitBeams.visible && cockpit.cockpitBeams.userData.volMat) {
+          cockpit.cockpitBeams.userData.volMat.uniforms.uTime.value = T;
+          cockpit.cockpitBeams.userData.volMat.uniforms.uOpacity.value = skyMode === 'night' ? 0.17 : 0.10;
+        }
+      }
       // Aim fender cannon toward center screen look angle!
       const relYaw = clamp(wrapAngle(fpYaw - me.ma), -1.2, 1.2);
       cockpit.recoil = Math.max(0, (cockpit.recoil || 0) - dt * 6);
@@ -2647,10 +2756,10 @@ function update(dt) {
   uPlayerPos.value.set(mx, 0, mz);
   if (skyMode !== 'day' && me.mounted) {
     const fx = Math.cos(me.ma), fz = Math.sin(me.ma);
-    carHeadlight.position.set(mx + fx * 0.95, 1.38, mz + fz * 0.95);
-    carHeadlight.target.position.set(mx + fx * 13.5, 0.1, mz + fz * 13.5);
+    carHeadlight.position.set(mx + fx * 1.82, 1.15, mz + fz * 1.82);
+    carHeadlight.target.position.set(mx + fx * 14.5, 0.08, mz + fz * 14.5);
     carHeadlight.target.updateMatrixWorld();
-    carHeadlight.intensity = skyMode === 'night' ? 84 : 36;
+    carHeadlight.intensity = skyMode === 'night' ? 76 : 32;
   } else carHeadlight.intensity = 0;
 
   // Smooth biome-reactive atmospheric fog & color grading
@@ -2710,11 +2819,11 @@ function syncActorsAndEnemies(dt, st, mySpd) {
       const drv = others.get(me.riding);
       if (drv) {
         const bx = drv.mx / C - Math.cos(drv.ma) * 0.95, bz = drv.my / C - Math.sin(drv.ma) * 0.95;
-        myChar.group.position.set(bx, 0.72, bz); myChar.group.rotation.y = -me.a; animateChar(myChar, 'idle', 0);
+        myChar.group.position.set(bx, 0.72, bz); myChar.group.rotation.y = -me.a; animateChar(myChar, 'idle', 0, dt);
       }
     } else if (!me.mounted) {
       myChar.group.position.set(me.x / C, (me.sitting ? 0.08 : 0.04) + (me.jy || 0), me.y / C); myChar.group.rotation.y = -me.a;
-      animateChar(myChar, me.sitting ? 'sit' : (mySpd > 18 ? 'walk' : 'idle'), me.walkPhase);
+      animateChar(myChar, me.sitting ? 'sit' : (mySpd > 18 ? 'walk' : 'idle'), me.walkPhase, dt);
     }
   }
   const fullOutside = me.mounted && localBag >= st.cap && pointM(me.x, me.y) > cfg.silo + 0.02;
@@ -2736,9 +2845,9 @@ function syncActorsAndEnemies(dt, st, mySpd) {
     o.char.group.visible = !o.mounted;
     if (o.riding) {
       const drv = o.riding === myId ? me : others.get(o.riding);
-      if (drv) { o.char.group.position.set(drv.mx / C - Math.cos(drv.ma) * 0.95, 0.72, drv.my / C - Math.sin(drv.ma) * 0.95); o.char.group.rotation.y = -o.a; animateChar(o.char, 'idle', 0); }
+      if (drv) { o.char.group.position.set(drv.mx / C - Math.cos(drv.ma) * 0.95, 0.72, drv.my / C - Math.sin(drv.ma) * 0.95); o.char.group.rotation.y = -o.a; animateChar(o.char, 'idle', 0, dt); }
     } else if (!o.mounted) {
-      o.char.group.position.set(o.x / C, 0.04 + (o.jy || 0), o.y / C); o.char.group.rotation.y = -o.a; animateChar(o.char, mSpd > 0.01 ? 'walk' : 'idle', o.walkPhase);
+      o.char.group.position.set(o.x / C, 0.04 + (o.jy || 0), o.y / C); o.char.group.rotation.y = -o.a; animateChar(o.char, mSpd > 0.01 ? 'walk' : 'idle', o.walkPhase, dt);
     }
   }
   for (const en of enemies.values()) {
@@ -2759,8 +2868,9 @@ function syncActorsAndEnemies(dt, st, mySpd) {
       if (en.shielded) en.mesh.shieldMesh.rotation.y = -T * 0.7;
     }
     if (en.type === 'ufo' || en.type === 'boss_dread') {
-      en.mesh.saucer.rotation.y = T * (en.type === 'boss_dread' ? 1.6 : 2.8);
-      en.mesh.saucer.position.y = (en.type === 'boss_dread' ? 4.2 : 3.6) + Math.sin(T * 3 + en.id) * 0.25;
+      en.mesh.saucer.rotation.y = T * (en.type === 'boss_dread' ? 1.4 : 2.3);
+      en.mesh.saucer.position.y = (en.type === 'boss_dread' ? 4.4 : 3.6) + Math.sin(T * 3 + en.id) * 0.25;
+      if (en.mesh.spinner) en.mesh.spinner.rotation.y = -T * 4.2;
       if (en.mesh.rimLights) {
         const beat = Math.floor(T * 8);
         for (let i = 0; i < en.mesh.rimLights.length; i++) {
@@ -2768,10 +2878,16 @@ function syncActorsAndEnemies(dt, st, mySpd) {
           en.mesh.rimLights[i].scale.setScalar(lit ? 1.28 : 0.72);
         }
       }
-      if (en.mesh.beam && en.mesh.beam.children.length) {
-        const pulse = 0.14 + Math.sin(T * 6 + en.id) * 0.06;
-        en.mesh.beam.children[0].material.opacity = pulse;
-        if (en.mesh.beam.children[1]) en.mesh.beam.children[1].material.opacity = pulse * 0.85;
+      if (en.mesh.beam && en.mesh.beam.userData && en.mesh.beam.userData.outerMat) {
+        const bd = en.mesh.beam.userData;
+        bd.outerMat.uniforms.uTime.value = T + en.id;
+        bd.innerMat.uniforms.uTime.value = T + en.id;
+        for (const r of bd.rings || []) {
+          const prog = (T * 0.58 + r.userData.phase) % 1;
+          r.position.y = 0.22 + prog * (r.userData.h - 0.55);
+          const sc = 1.0 - prog * 0.56;
+          r.scale.set(sc, sc, 1);
+        }
       }
     } else {
       en.mesh.group.rotation.y = -en.a;
@@ -2919,27 +3035,30 @@ function renderFX() {
   }
   fctx.globalAlpha = 1;
 
-  // Dynamic FPS Center Crosshair + Hitmarker + Headshot Weakspot Lock!
+  // Dynamic FPS Center Crosshair + Hitmarker + Headshot Weakspot Lock (clean minimal center dot when holstered!)
   if (!activeStation && !pauseOpen && (camMode === 0 || pointerOverCanvas)) {
     const cx = camMode === 0 ? vw / 2 : mouseClient.x;
     const cy = camMode === 0 ? vh / 2 : mouseClient.y;
-    const locked = !!lockedEnemy;
+    const holstered = you.gun === 'none';
+    const locked = !holstered && !!lockedEnemy;
     const headLock = locked && lockedHead;
     const col = headLock ? '#ffd60a' : locked ? '#ff4d4f' : 'rgba(240, 255, 224, 0.92)';
     const dynSpread = (camMode === 0 ? (ads ? 3 : 7 + fpRecoil * 14) : 6);
     const gap = locked ? dynSpread + Math.sin(T * 14) * 1.5 : dynSpread;
     const arm = ads ? 6 : (locked ? 9 : 7);
     fctx.save();
-    fctx.strokeStyle = 'rgba(0,0,0,0.7)'; fctx.lineWidth = 4;
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      fctx.beginPath(); fctx.moveTo(cx + dx * gap, cy + dy * gap); fctx.lineTo(cx + dx * (gap + arm), cy + dy * (gap + arm)); fctx.stroke();
+    if (!holstered) {
+      fctx.strokeStyle = 'rgba(0,0,0,0.7)'; fctx.lineWidth = 4;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        fctx.beginPath(); fctx.moveTo(cx + dx * gap, cy + dy * gap); fctx.lineTo(cx + dx * (gap + arm), cy + dy * (gap + arm)); fctx.stroke();
+      }
+      fctx.strokeStyle = col; fctx.lineWidth = 2;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        fctx.beginPath(); fctx.moveTo(cx + dx * gap, cy + dy * gap); fctx.lineTo(cx + dx * (gap + arm), cy + dy * (gap + arm)); fctx.stroke();
+      }
     }
-    fctx.strokeStyle = col; fctx.lineWidth = 2;
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      fctx.beginPath(); fctx.moveTo(cx + dx * gap, cy + dy * gap); fctx.lineTo(cx + dx * (gap + arm), cy + dy * (gap + arm)); fctx.stroke();
-    }
-    fctx.fillStyle = headLock ? '#ffd60a' : locked ? '#ff4d4f' : col;
-    fctx.beginPath(); fctx.arc(cx, cy, headLock ? 3 : 2, 0, Math.PI * 2); fctx.fill();
+    fctx.fillStyle = holstered ? 'rgba(220, 245, 255, 0.72)' : headLock ? '#ffd60a' : locked ? '#ff4d4f' : col;
+    fctx.beginPath(); fctx.arc(cx, cy, holstered ? 2.4 : headLock ? 3 : 2, 0, Math.PI * 2); fctx.fill();
     if (locked) {
       const r = (headLock ? 15 : 18) + Math.sin(T * 14) * 2;
       fctx.strokeStyle = headLock ? '#ffd60a' : '#ff4d4f'; fctx.lineWidth = 2;
@@ -3087,15 +3206,18 @@ function animate() {
     if (muzzleFlashT <= 0) { muzzleFlashMesh.visible = false; muzzleLight.intensity = 0; }
   }
 
-  const nearGus = joined && me && Math.hypot(me.x / C - 60.5, me.y / C - 48.6) < 4.5;
-  const nearFlora = joined && me && Math.hypot(me.x / C - 67.5, me.y / C - 48.6) < 4.5;
-  const nearSprout = joined && me && Math.hypot(me.x / C - 67.5, me.y / C - 44.6) < 4.5;
-  const nearBarnaby = joined && me && localBag > 0 && Math.hypot(me.x / C - 62.2, me.y / C - 46.8) < 5.5;
-  animateChar(npcGus, (nearGus || activeStation === 'garage' || cine) ? 'wave' : 'idle', 0);
-  animateChar(npcRex, 'idle', 0);
-  animateChar(npcFlora, (nearFlora || activeStation === 'hq') ? 'wave' : 'idle', 0);
-  animateChar(npcSprout, (nearSprout || activeStation === 'lab') ? 'wave' : 'idle', 0);
-  animateChar(npcBarnaby, (nearBarnaby || activeStation === 'barnaby') ? 'wave' : 'idle', 0);
+  if (sunRays) sunRays.update(T, sunOff, skyMode, gfxQual !== 'low');
+  const pLook = (joined && me) ? tmpVec.set(me.x / C, 0, me.y / C) : null;
+  const nearGus = joined && me && Math.hypot(me.x / C - 60.5, me.y / C - 48.6) < 4.8;
+  const nearRex = joined && me && Math.hypot(me.x / C - 60.3, me.y / C - 44.5) < 4.8;
+  const nearFlora = joined && me && Math.hypot(me.x / C - 67.5, me.y / C - 48.6) < 4.8;
+  const nearSprout = joined && me && Math.hypot(me.x / C - 67.5, me.y / C - 44.6) < 4.8;
+  const nearBarnaby = joined && me && Math.hypot(me.x / C - 62.2, me.y / C - 46.8) < 5.5;
+  animateChar(npcGus, (nearGus || activeStation === 'garage' || cine) ? 'wave' : 'idle', 0, dt, nearGus ? pLook : null);
+  animateChar(npcRex, 'idle', 0, dt, nearRex ? pLook : null);
+  animateChar(npcFlora, (nearFlora || activeStation === 'hq') ? 'wave' : 'idle', 0, dt, nearFlora ? pLook : null);
+  animateChar(npcSprout, (nearSprout || activeStation === 'lab') ? 'wave' : 'idle', 0, dt, nearSprout ? pLook : null);
+  animateChar(npcBarnaby, ((nearBarnaby && localBag > 0) || activeStation === 'barnaby') ? 'wave' : 'idle', 0, dt, nearBarnaby ? pLook : null);
 
   if (cine) {
     if (fpHands) fpHands.root.visible = false;

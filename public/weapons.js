@@ -125,7 +125,7 @@ function makeMats() {
   return {
     darkMetal: new THREE.MeshStandardMaterial({
       color: 0x262c36, map: WTEX.metalColor, bumpMap: WTEX.metalBump, bumpScale: 0.008,
-      roughnessMap: WTEX.metalRough, metalness: 0.72, roughness: 0.42
+      roughnessMap: WTEX.metalRough, metalness: 0.72, roughness: 0.42, side: THREE.DoubleSide
     }),
     steel: new THREE.MeshStandardMaterial({
       color: 0xcbd5e1, map: WTEX.metalColor, bumpMap: WTEX.metalBump, bumpScale: 0.007,
@@ -210,9 +210,9 @@ function buildReflexOptic(M, dotHex = 0x22d3ee) {
   const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.042, 0.008), M.darkMetal); sideL.position.set(0.008, 0.036, -0.034);
   const sideR = sideL.clone(); sideR.position.z = 0.034;
   const lens = new THREE.Mesh(new THREE.CircleGeometry(0.033, 16), M.opticGlass);
-  lens.rotation.y = Math.PI / 2; lens.position.set(0.016, 0.044, 0);
+  lens.rotation.y = Math.PI / 2; lens.position.set(0.017, 0.044, 0);
   const dotMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(dotHex).multiplyScalar(2.0), toneMapped: false });
-  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.0048, 8, 6), dotMat); dot.position.set(0.018, 0.044, 0);
+  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.0046, 8, 6), dotMat); dot.position.set(0.011, 0.044, 0);
   const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.014, 10), M.brass);
   knob.rotation.x = Math.PI / 2; knob.position.set(-0.01, 0.022, 0.032);
   g.add(base, arch, sideL, sideR, lens, dot, knob);
@@ -229,11 +229,11 @@ export function createHeroWeapon3D(kind = 'pistol') {
     // 1. RANCH BLASTER — Sci-Fi Frontier Precision Sidearm
     anim.isPistol = true; anim.muzzleX = 0.45; anim.muzzleY = 0.052;
 
-    // Ergonomic sculpted polymer grip with walnut cheek inlays
+    // Ergonomic sculpted polymer grip with walnut cheek inlays (cleanly proud of grip bevel — zero z-fighting!)
     const grip = extrudePart([[-0.065, -0.175], [0.022, -0.175], [0.055, -0.015], [-0.032, -0.015]], 0.054, 0.009, M.polymer);
     const inlayL = extrudePart([[-0.046, -0.152], [0.012, -0.152], [0.036, -0.036], [-0.018, -0.036]], 0.008, 0.003, M.walnut);
-    inlayL.position.z = -0.032;
-    const inlayR = inlayL.clone(); inlayR.position.z = 0.032;
+    inlayL.position.z = -0.037;
+    const inlayR = inlayL.clone(); inlayR.position.z = 0.037;
     // Lower dust-cover frame + beveled trigger guard + curved trigger
     const lower = extrudePart([[-0.055, -0.025], [0.355, -0.025], [0.38, 0.018], [-0.045, 0.024]], 0.058, 0.007, M.darkMetal);
     const tGuard = new THREE.Mesh(new THREE.TorusGeometry(0.038, 0.0075, 6, 14, Math.PI * 1.15), M.darkMetal);
@@ -255,14 +255,14 @@ export function createHeroWeapon3D(kind = 'pistol') {
     const slideMesh = extrudePart([[-0.068, 0.018], [0.37, 0.018], [0.39, 0.068], [0.34, 0.095], [-0.052, 0.095]], 0.068, 0.009, M.steel);
     const ventMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x38bdf8).multiplyScalar(1.8), toneMapped: false });
     for (let i = 0; i < 4; i++) {
-      // Rear gripping serrations
-      const ser = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.046, 0.084), M.darkMetal);
+      // Rear gripping serrations (cleanly proud of slide bevel)
+      const ser = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.046, 0.090), M.darkMetal);
       ser.position.set(-0.022 + i * 0.022, 0.056, 0); slide.add(ser);
     }
-    for (const vz of [-0.041, 0.041]) {
+    for (const vz of [-0.045, 0.045]) {
       const strip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.018, 0.008), ventMat); strip.position.set(0.21, 0.06, vz); slide.add(strip);
     }
-    const ejPort = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.032, 0.014), M.brass); ejPort.position.set(0.11, 0.072, 0.036);
+    const ejPort = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.032, 0.014), M.brass); ejPort.position.set(0.11, 0.072, 0.041);
     const fSight = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.022, 0.012), new THREE.MeshBasicMaterial({ color: new THREE.Color(0x4ade80).multiplyScalar(1.9), toneMapped: false }));
     fSight.position.set(0.355, 0.108, 0);
     slide.add(slideMesh, ejPort, fSight);
@@ -322,11 +322,11 @@ export function createHeroWeapon3D(kind = 'pistol') {
     }
     anim.slide = pump; anim.slideRestX = 0;
 
-    // Reloadable shell tube group
+    // Reloadable shell tube group (visibly feeds red brass shell during [R] reload!)
     const mag = new THREE.Group();
-    const loadShell = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.06, 10), M.redShell);
-    loadShell.rotation.z = Math.PI / 2; loadShell.position.set(0.18, -0.025, 0); loadShell.visible = false;
-    mag.add(loadShell); anim.mag = mag; anim.magRestY = 0;
+    const loadShell = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.068, 10), M.redShell);
+    loadShell.rotation.z = Math.PI / 2; loadShell.position.set(0.18, -0.028, 0); loadShell.visible = false;
+    mag.add(loadShell); anim.mag = mag; anim.magRestY = 0; anim.loadShell = loadShell;
 
     addPicatinnyRail(root, 0.04, 0.27, 0.10, 0.046, M.darkMetal);
     const optic = buildReflexOptic(M, 0xff9f1c); optic.group.position.set(0.11, 0.108, 0);
@@ -344,12 +344,12 @@ export function createHeroWeapon3D(kind = 'pistol') {
     const tGuard = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.007, 6, 12, Math.PI * 1.1), M.darkMetal);
     tGuard.position.set(0.105, -0.048, 0); tGuard.rotation.z = Math.PI;
 
-    // Glowing plasma side rails + curved blue energy conduit tube
+    // Glowing plasma side rails + curved blue energy conduit tube (cleanly outside receiver bevel!)
     const cyanGlow = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x38bdf8).multiplyScalar(1.85), toneMapped: false });
-    for (const sz of [-0.045, 0.045]) {
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.022, 0.01), cyanGlow); strip.position.set(0.28, 0.046, sz); root.add(strip);
+    for (const sz of [-0.051, 0.051]) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.022, 0.009), cyanGlow); strip.position.set(0.28, 0.046, sz); root.add(strip);
       const hose = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
-        new THREE.Vector3(0.45, 0.045, sz * 1.05), new THREE.Vector3(0.56, 0.072, sz * 1.2), new THREE.Vector3(0.68, 0.048, sz * 1.05)
+        new THREE.Vector3(0.45, 0.045, sz * 1.02), new THREE.Vector3(0.56, 0.072, sz * 1.18), new THREE.Vector3(0.68, 0.048, sz * 1.02)
       ]), 16, 0.009, 6, false), cyanGlow);
       root.add(hose);
     }
@@ -413,11 +413,12 @@ export function createHeroWeapon3D(kind = 'pistol') {
       root.add(hose);
     }
 
-    // Removable pressurized green plasma canister under belly
+    // Removable pressurized green plasma canister under belly (windowed steel caps so glowing core shines!)
     const mag = new THREE.Group();
-    const can = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.16, 14), M.steel); can.position.set(0.20, -0.14, 0);
-    const canCore = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.10, 12), plasmaMat); canCore.position.set(0.20, -0.14, 0);
-    mag.add(can, canCore); anim.mag = mag; anim.magRestY = 0;
+    const canTop = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.054, 0.036, 14), M.steel); canTop.position.set(0.20, -0.078, 0);
+    const canBot = canTop.clone(); canBot.position.y = -0.202;
+    const canCore = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.108, 12), plasmaMat); canCore.position.set(0.20, -0.14, 0);
+    mag.add(canTop, canBot, canCore); anim.mag = mag; anim.magRestY = 0;
 
     const optic = buildReflexOptic(M, 0x52ff7a); optic.group.position.set(0.12, 0.15, 0); optic.group.scale.setScalar(1.25);
     anim.holoDotMat = optic.dotMat;
@@ -429,7 +430,7 @@ export function createHeroWeapon3D(kind = 'pistol') {
 
     const frame = extrudePart([[-0.16, -0.04], [0.46, -0.04], [0.48, 0.10], [-0.14, 0.10]], 0.095, 0.012, M.darkMetal);
     const grip = extrudePart([[-0.04, -0.18], [0.03, -0.18], [0.06, -0.03], [-0.01, -0.03]], 0.05, 0.008, M.polymer);
-    const hazBand = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.034, 0.118), M.hazard); hazBand.position.set(0.18, 0.075, 0);
+    const hazBand = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.036, 0.126), M.hazard); hazBand.position.set(0.18, 0.075, 0);
 
     // Removable Twin Pressurized Fuel Canisters (drop out on reload!)
     const mag = new THREE.Group();
@@ -465,7 +466,7 @@ export function createHeroWeapon3D(kind = 'pistol') {
     anim.muzzleX = 0.86; anim.muzzleY = 0.052;
 
     const chassis = extrudePart([[-0.22, -0.045], [0.48, -0.045], [0.54, 0.06], [0.46, 0.11], [-0.16, 0.11]], 0.105, 0.016, M.paintWhite);
-    const trim = extrudePart([[-0.12, -0.052], [0.42, -0.052], [0.44, 0.015], [-0.10, 0.015]], 0.114, 0.008, M.darkMetal);
+    const trim = extrudePart([[-0.12, -0.052], [0.42, -0.052], [0.44, 0.015], [-0.10, 0.015]], 0.128, 0.008, M.darkMetal);
     const grip = extrudePart([[-0.04, -0.18], [0.03, -0.18], [0.06, -0.03], [-0.01, -0.03]], 0.05, 0.008, M.polymer);
 
     const iceGlow = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x67e8f9).multiplyScalar(1.9), toneMapped: false });
@@ -553,7 +554,7 @@ export function createHeroWeapon3D(kind = 'pistol') {
     const pod = extrudePart([[-0.24, -0.06], [0.64, -0.06], [0.68, 0.20], [-0.20, 0.20]], 0.22, 0.018, M.paintOlive);
     const band1 = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.28, 0.26), M.darkMetal); band1.position.set(-0.06, 0.07, 0);
     const band2 = band1.clone(); band2.position.x = 0.48;
-    const haz = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.052, 0.256), M.hazard); haz.position.set(0.22, 0.165, 0);
+    const haz = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.054, 0.264), M.hazard); haz.position.set(0.22, 0.165, 0);
     const grip = extrudePart([[0.04, -0.20], [0.12, -0.20], [0.15, -0.05], [0.07, -0.05]], 0.056, 0.009, M.polymer);
     const rearBell = latheBarrel([[0.095, -0.24], [0.13, -0.34], [0.14, -0.38]], 16, M.darkMetal); rearBell.position.y = 0.07;
 
@@ -700,6 +701,7 @@ export function createHeroHands3D(color) {
     root, swayGrp, armR, armL, gunHolder, gunMeshSlot, fpFlash, fpFlashMat,
     sleeveMat, watchGlowMat, holoDotMat: null, anim: null,
     armLRest: new THREE.Vector3(-0.088, -0.082, -0.145),
+    armRRest: new THREE.Vector3(0.055, -0.105, 0.095),
     gunKind: null, flashT: 0
   };
   setHeroFPGun(fp, 'pistol');
@@ -722,29 +724,49 @@ export function setHeroFPGun(fp, kind) {
       }
     });
   }
+  if (!kind || kind === 'none') {
+    // Holstered / Unarmed! Show relaxed articulated gloved hands at lower edges (with Chrono-Watch!)
+    fp.anim = null;
+    fp.holoDotMat = null;
+    fp.fpFlash.visible = false;
+    fp.gunHolder.visible = false;
+    fp.armLRest.set(-0.27, -0.18, -0.02);
+    fp.armL.rotation.set(0.32, -0.22, 0.24);
+    fp.armRRest.set(0.27, -0.18, -0.02);
+    fp.armR.rotation.set(0.32, 0.22, -0.24);
+    fp.armL.position.copy(fp.armLRest);
+    fp.armR.position.copy(fp.armRRest);
+    return;
+  }
+  fp.gunHolder.visible = true;
   const built = createHeroWeapon3D(kind);
   fp.gunMeshSlot.add(built.group);
   fp.anim = built.anim;
   fp.holoDotMat = built.anim.holoDotMat;
   fp.fpFlash.position.set(built.anim.muzzleX, built.anim.muzzleY, 0);
 
-  // Tailor left support hand grip & right hand pose to each weapon silhouette!
+  // Tailor left support hand grip & right hand pose to each weapon silhouette (zero floating/clipping!)
   if (kind === 'pistol') {
-    fp.armLRest.set(-0.032, -0.125, 0.058);
-    fp.armL.rotation.set(0.16, -0.28, 0.28);
-    fp.armR.position.set(0.042, -0.102, 0.088);
+    fp.armLRest.set(-0.028, -0.118, 0.062);
+    fp.armL.rotation.set(0.16, -0.26, 0.26);
+    fp.armRRest.set(0.040, -0.100, 0.088);
+    fp.armR.rotation.set(0.18, 0.14, -0.14);
   } else if (kind === 'shotgun') {
-    fp.armLRest.set(-0.068, -0.062, -0.34);
-    fp.armL.rotation.set(0.28, -0.45, 0.65);
-    fp.armR.position.set(0.052, -0.095, 0.095);
+    fp.armLRest.set(-0.056, -0.058, -0.265);
+    fp.armL.rotation.set(0.24, -0.42, 0.62);
+    fp.armRRest.set(0.050, -0.095, 0.092);
+    fp.armR.rotation.set(0.18, 0.16, -0.14);
   } else if (kind === 'rocket' || kind === 'plasma') {
-    fp.armLRest.set(-0.105, -0.075, -0.26);
-    fp.armL.rotation.set(0.26, -0.42, 0.58);
-    fp.armR.position.set(0.065, -0.125, 0.085);
+    fp.armLRest.set(-0.092, -0.072, -0.22);
+    fp.armL.rotation.set(0.24, -0.40, 0.56);
+    fp.armRRest.set(0.062, -0.122, 0.085);
+    fp.armR.rotation.set(0.18, 0.16, -0.14);
   } else {
-    fp.armLRest.set(-0.078, -0.072, -0.28);
-    fp.armL.rotation.set(0.24, -0.46, 0.54);
-    fp.armR.position.set(0.052, -0.102, 0.092);
+    fp.armLRest.set(-0.068, -0.068, -0.235);
+    fp.armL.rotation.set(0.22, -0.44, 0.52);
+    fp.armRRest.set(0.050, -0.100, 0.090);
+    fp.armR.rotation.set(0.18, 0.16, -0.14);
   }
   fp.armL.position.copy(fp.armLRest);
+  fp.armR.position.copy(fp.armRRest);
 }

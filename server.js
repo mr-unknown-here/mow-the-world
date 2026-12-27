@@ -229,7 +229,7 @@ function stats(p, now = Date.now()) {
 function ensurePlayerDefaults(p) {
   p.up = Object.assign({ blade: 0, engine: 0, bag: 0, value: 0, armor: 0, turret: 0 }, p.up);
   p.guns = Object.assign({ pistol: 1, shotgun: 0, rifle: 0, plasma: 0, flamer: 0, cryo: 0, railgun: 0, rocket: 0 }, p.guns);
-  if (!CFG.weapons[p.gun] || !(p.guns[p.gun] > 0)) p.gun = 'pistol';
+  if (p.gun !== 'none' && (!CFG.weapons[p.gun] || !(p.guns[p.gun] > 0))) p.gun = 'pistol';
   p.skills = Object.assign({ magnet: 0, emp: 0, orbital: 0 }, p.skills);
   if (p.activeSkill && !(p.skills[p.activeSkill] > 0)) p.activeSkill = null;
   if (!p.activeSkill) p.activeSkill = SKILLK.find(k => p.skills[k] > 0) || null;
@@ -764,8 +764,10 @@ function onMessage(conn, raw) {
       break;
     }
     case 'equip': {
-      const k = m.k; if (!WPK.includes(k) || !(p.guns[k] > 0)) return;
-      p.gun = k; conn.send(youMsg(p));
+      const k = m.k;
+      if (k === 'none') { p.gun = 'none'; conn.send(youMsg(p)); dirty = true; break; }
+      if (!WPK.includes(k) || !(p.guns[k] > 0)) return;
+      p.gun = k; conn.send(youMsg(p)); dirty = true;
       break;
     }
     case 'buySkill': {
@@ -926,6 +928,9 @@ function onMessage(conn, raw) {
       const dx = tx - ox, dy = ty - oy, dz = tz - oz;
       const baseAng = Math.atan2(dz, dx);
       const horiz = Math.hypot(dx, dz) || 1;
+      const aimLen = Math.hypot(dx, dy, dz) || 1;
+      const mOff = Math.min(p.mounted ? 1.05 : 0.68, aimLen * 0.4);
+      const sx = ox + (dx / aimLen) * mOff, sy = oy + (dy / aimLen) * mOff, sz = oz + (dz / aimLen) * mOff;
       const gunIdx = WPK.indexOf(p.gun);
       const dmg = gunDmg(p.gun, p.guns[p.gun] || 1, p.prestige);
       const spMul = m.ads ? 0.35 : 1.0;
@@ -933,7 +938,7 @@ function onMessage(conn, raw) {
         const off = w.pellets === 1 ? (Math.random() - 0.5) * w.spread * spMul : ((i / (w.pellets - 1)) - 0.5) * w.spread * 2 * spMul + (Math.random() - 0.5) * 0.04 * spMul;
         const a = baseAng + off;
         const pitchOff = w.pellets > 1 ? (Math.random() - 0.5) * w.spread * horiz * 0.65 * spMul : 0;
-        fireBullet(r, true, p.id, gunIdx, ox, oy, oz, Math.cos(a) * horiz, dy + pitchOff, Math.sin(a) * horiz, w.spd, dmg, w.splash, w.life || 1.3, { freeze: w.freeze, pierce: w.pierce, homing: w.homing });
+        fireBullet(r, true, p.id, gunIdx, sx, sy, sz, Math.cos(a) * horiz, dy + pitchOff, Math.sin(a) * horiz, w.spd, dmg, w.splash, w.life || 1.3, { freeze: w.freeze, pierce: w.pierce, homing: w.homing });
       }
       break;
     }
@@ -1517,7 +1522,7 @@ setInterval(() => {
         p.id, Math.round(p.x), Math.round(p.y), +p.a.toFixed(2),
         +(p.bag / stats(p, now).cap).toFixed(2), stats(p, now).radius,
         p.mounted !== false ? 1 : 0, Math.round(p.mx), Math.round(p.my), +(p.ma || 0).toFixed(2),
-        carTier(p), p.up.turret || 0, Math.max(0, WPK.indexOf(p.gun)),
+        carTier(p), p.up.turret || 0, p.gun === 'none' ? -1 : Math.max(0, WPK.indexOf(p.gun)),
         p.riding || 0, +(p.hp / maxHp(p)).toFixed(2), p.boost ? 1 : 0,
         // Extended fields (index 16+): fever, harvestDrone, laserDrone, hatIdx, trailIdx, jumpY
         p.feverUntil > now ? 1 : 0, p.drones.harvest || 0, p.drones.laser || 0,

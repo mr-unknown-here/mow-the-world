@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { PBR } from './pbr.js';
 import { createHeroWeapon3D } from './weapons.js';
+import { createVolumetricHeadlightCones } from './volumetrics.js';
 
 // ================= Wave 2 Hero 3D Driver Cockpit & 4-Tier Evolving Vehicles =================
 // Clearcoat metallic car paint, tangent-space normal-mapped tires/leather/steel,
@@ -222,10 +223,11 @@ export function createHeroCockpit3D(color) {
   t3Grp.visible = false;
   group.add(t3Grp);
 
-  // Articulated Right-Fender Turret Mount (holds actual Wave 1 Hero Weapon!)
-  const gunMount = new THREE.Group(); gunMount.position.set(0.95, 1.14, 0.58);
-  const cradle = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.09, 0.14, 12), steelMat); cradle.position.y = -0.08;
-  gunMount.add(cradle);
+  // Articulated Right-Fender Turret Mount (cleanly raised above clearcoat hood — zero clipping!)
+  const gunMount = new THREE.Group(); gunMount.position.set(0.96, 1.25, 0.62);
+  const cradle = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.095, 0.20, 12), steelMat); cradle.position.y = -0.11;
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.072, 0.015, 6, 14), chromeMat); collar.rotation.x = Math.PI / 2; collar.position.y = -0.02;
+  gunMount.add(cradle, collar);
   const gunPivot = new THREE.Group();
   const gunSlot = new THREE.Group();
   gunPivot.add(gunSlot);
@@ -236,10 +238,15 @@ export function createHeroCockpit3D(color) {
   gunMount.add(gunPivot);
   group.add(gunMount);
 
+  // Soft Volumetric Headlight Beams starting cleanly ahead of front bumper (zero hood glare!)
+  const cockpitBeams = createVolumetricHeadlightCones(11.5, 1.85, 0.48, 0.88, 1.82);
+  cockpitBeams.visible = false;
+  group.add(cockpitBeams);
+
   const cp = {
     group, bodyMat, wheelSpin, spdDial, rpmDial, bagDial, hpGauge, feverGauge,
-    shifterPivot, blowerPulley, blowerFlaps, t1Grp, t2Grp, t3Grp,
-    gunPivot, gunSlot, cockFlash, cockFlashMat, gunKind: null, flashT: 0, recoil: 0
+    shifterPivot, blowerPulley, blowerFlaps, t1Grp, t2Grp, t3Grp, cockpitBeams,
+    gunMount, gunPivot, gunSlot, cockFlash, cockFlashMat, gunKind: null, flashT: 0, recoil: 0
   };
   setHeroCockpitGun(cp, 'pistol');
   return cp;
@@ -258,10 +265,16 @@ export function setHeroCockpitGun(cp, kind) {
       }
     });
   }
+  if (!kind || kind === 'none') {
+    cp.gunMount.visible = false;
+    cp.cockFlash.visible = false;
+    return;
+  }
+  cp.gunMount.visible = true;
   const built = createHeroWeapon3D(kind);
-  built.group.scale.setScalar(1.15);
+  built.group.scale.setScalar(1.12);
   cp.gunSlot.add(built.group);
-  cp.cockFlash.position.set(built.anim.muzzleX * 1.15, built.anim.muzzleY * 1.15, 0);
+  cp.cockFlash.position.set(built.anim.muzzleX * 1.12, built.anim.muzzleY * 1.12, 0);
 }
 
 // ================= Wave 2 Hero 4-Tier Evolving 3D Vehicle =================
@@ -477,15 +490,10 @@ export function createHeroVehicle3D(color, name, isMine, deps) {
   driverGroup.rig.position.y = -0.22;
   bodyRoot.add(driverGroup.group);
 
-  // Volumetric-style glowing headlight dust cones (Sunset & Night!)
-  const headlightBeams = new THREE.Group();
-  const beamMat = new THREE.MeshBasicMaterial({ color: 0xfff4c2, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
-  for (const lz of [-0.33, 0.33]) {
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.05, 5.2, 16, 1, true), beamMat);
-    cone.rotation.z = Math.PI / 2; cone.position.set(3.7, 0.72, lz);
-    headlightBeams.add(cone);
-  }
-  headlightBeams.visible = false; bodyRoot.add(headlightBeams);
+  // Silky Volumetric Fresnel Headlight Shafts (illuminated at Sunset & Night!)
+  const headlightBeams = createVolumetricHeadlightCones(8.8, 1.55, 0.34, 0.84, 1.18);
+  headlightBeams.visible = false;
+  bodyRoot.add(headlightBeams);
 
   // Blazing Golden Fever Overdrive Aura Ring + Hovering Companion Drones!
   const feverAura = new THREE.Mesh(
