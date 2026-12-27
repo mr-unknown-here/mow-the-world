@@ -182,6 +182,15 @@
       <label for="fovIn">First-Person FOV: <b id="fovVal">76°</b></label>
       <input id="fovIn" type="range" min="65" max="100" step="1" value="76">
     </div>
+    <div class="set-row">
+      <label for="qualIn">Graphics Quality: <b id="qualVal">High</b></label>
+      <select id="qualIn">
+        <option value="low">Low (Max FPS · Fast Lighting)</option>
+        <option value="med">Medium (Shadows + Grading)</option>
+        <option value="high" selected>High (PBR + Bloom + Headlight Shadows)</option>
+        <option value="ultra">Ultra (2× Retina + Full Cinematic FX)</option>
+      </select>
+    </div>
     <label class="chk-row"><input id="invYIn" type="checkbox"> Invert Mouse Y-Axis</label>
     <div class="ctrl-grid">
       <div><b>WASD</b> Move / Drive</div><div><b>Mouse</b> 360° Look</div>

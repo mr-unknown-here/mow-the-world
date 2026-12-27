@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { initAudio, sfx, setMusicEnabled, setSfxEnabled, isMusicEnabled, isSfxEnabled, setAudioMood, updateEngineAudio } from './audio.js';
+import { PBR } from './pbr.js';
 import { TEX, makeLabelSprite, createValleyEnvMap, createSkyAtmosphere, createAtmosphereMotes, buildBiomeFlora, createCharacter3D, setCharGun, setCharHat, createVehicle3D, createEnemy3D, createPickup3D, createGadget3D, createHazard3D, buildSceneryModels, buildHomesteadModels, createFirstPersonHands3D, setFPGun, createCockpit3D, setCockpitGun } from './models.js';
 
 // ================= Mow The World – 3D Co-op Mowing & Defense =================
@@ -112,6 +114,9 @@ let bellSwing = 0, bellVel = 0;
 let camShake = 0, skyPref = lsGet('mtw_sky_pref') || 'auto', skyMode = 'day', serverSky = [0, 120];
 let bossHud = null, evHud = null;
 let bloomOn = lsGet('mtw_bloom') !== '0';
+let gfxQual = ['low', 'med', 'high', 'ultra'].includes(lsGet('mtw_qual')) ? lsGet('mtw_qual') : 'high';
+let dprCap = 1.5, damageFlash = 0, rpmVis = 0.14, lastFwdIn = 0;
+const QUAL_LABELS = { low: 'Low', med: 'Medium', high: 'High', ultra: 'Ultra' };
 const SKY_PREFS = ['auto', 'day', 'sunset', 'night'];
 const SKY_ORDER = ['day', 'sunset', 'night'];
 const SKY_LABELS = { day: '☀️ Day', sunset: '🌅 Sunset', night: '🌙 Night' };
@@ -222,6 +227,7 @@ function openPause() {
   releasePointerLock();
   if ($('sensIn')) { $('sensIn').value = fpSens; $('sensVal').textContent = fpSens.toFixed(2) + '×'; }
   if ($('fovIn')) { $('fovIn').value = fpFov; $('fovVal').textContent = fpFov + '°'; }
+  if ($('qualIn')) { $('qualIn').value = gfxQual; $('qualVal').textContent = QUAL_LABELS[gfxQual] || 'High'; }
   if ($('invYIn')) $('invYIn').checked = fpInvertY;
   $('pauseModal').classList.remove('hidden');
   updateLockHint();
@@ -353,6 +359,7 @@ $('skyBtn').addEventListener('click', cycleSkyPref);
 $('bloomBtn').addEventListener('click', () => {
   initAudio();
   bloomOn = !bloomOn; lsSet('mtw_bloom', bloomOn ? '1' : '0');
+  applyGraphicsQuality(gfxQual);
   updateAudioBtns(); sfx('blip');
 });
 $('bgmBtn').addEventListener('click', () => { initAudio(); setMusicEnabled(!isMusicEnabled()); updateAudioBtns(); sfx('blip'); });
@@ -371,6 +378,7 @@ $('pauseCloseBtn').addEventListener('click', () => closePause(false));
 $('pauseCamBtn').addEventListener('click', () => { toggleCamMode(); closePause(false); });
 $('sensIn').addEventListener('input', e => { fpSens = +e.target.value; $('sensVal').textContent = fpSens.toFixed(2) + '×'; lsSet('mtw_sens', String(fpSens)); });
 $('fovIn').addEventListener('input', e => { fpFov = +e.target.value; $('fovVal').textContent = fpFov + '°'; lsSet('mtw_fov', String(fpFov)); });
+$('qualIn').addEventListener('change', e => { applyGraphicsQuality(e.target.value); sfx('blip'); });
 $('invYIn').addEventListener('change', e => { fpInvertY = e.target.checked; lsSet('mtw_invy', fpInvertY ? '1' : '0'); });
 $('stClose').addEventListener('click', closeStation);
 $('promptBtn').addEventListener('click', () => { if (activePrompt) activePrompt.run(true); });
@@ -590,7 +598,12 @@ function handle(m) {
       const prevGun = you ? you.gun : null;
       const prevHat = you ? you.hat : null;
       const prevTier = you ? you.carTier : 0;
+      const prevHp = you ? you.hp : null;
       you = m.you; localBag = you.bag + pending.length;
+      if (prevHp != null && you.hp < prevHp - 0.5 && joined) {
+        damageFlash = Math.min(1.0, damageFlash + 0.85);
+        camShake = Math.max(camShake, 0.22);
+      }
       if (me) {
         me.riding = you.riding || 0;
         if (me.riding) me.mounted = false;
@@ -1452,12 +1465,60 @@ sun.shadow.camera.near = 1; sun.shadow.camera.far = 115;
 sun.shadow.bias = -0.0002; sun.shadow.normalBias = 0.02; sun.shadow.radius = 2.5;
 scene.add(sun); scene.add(sun.target);
 
-// Player vehicle dynamic headlight pool for Sunset & Night driving
-const carHeadlight = new THREE.PointLight(0xfff4c2, 0, 15, 2);
-scene.add(carHeadlight);
+// Real Directional Vehicle Headlight SpotLight (sweeps across normal-mapped terrain & grass at Sunset/Night!)
+const carHeadlight = new THREE.SpotLight(0xfff4c2, 0, 42, Math.PI / 4.3, 0.54, 1.25);
+carHeadlight.castShadow = true;
+carHeadlight.shadow.mapSize.set(1024, 1024);
+carHeadlight.shadow.camera.near = 0.8;
+carHeadlight.shadow.camera.far = 42;
+carHeadlight.shadow.bias = -0.0004;
+scene.add(carHeadlight, carHeadlight.target);
 
-// HDR Post-Processing (EffectComposer + Selective HDR UnrealBloomPass + OutputPass)
-let composer = null, bloomPass = null;
+// Cinematic Post-Processing Grade Shader (linear HDR warmth, stylized vibrance, smooth vignette, Nitro/Damage/Fever rim!)
+const GradeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uVig: { value: 0.22 },
+    uChroma: { value: 0.0 },
+    uWarmth: { value: 0.0 },
+    uTint: { value: new THREE.Vector3(0, 0, 0) },
+    uTintAmt: { value: 0.0 }
+  },
+  vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    uniform float uVig, uChroma, uWarmth, uTintAmt;
+    uniform vec3 uTint;
+    varying vec2 vUv;
+    void main() {
+      vec2 d = vUv - 0.5;
+      float r2 = dot(d, d);
+      vec3 col;
+      if (uChroma > 0.0001) {
+        vec2 off = d * uChroma * (0.6 + r2 * 2.4);
+        col.r = texture2D(tDiffuse, vUv + off).r;
+        col.g = texture2D(tDiffuse, vUv).g;
+        col.b = texture2D(tDiffuse, vUv - off).b;
+      } else {
+        col = texture2D(tDiffuse, vUv).rgb;
+      }
+      col.r *= 1.0 + uWarmth * 0.075;
+      col.b *= 1.0 - uWarmth * 0.075;
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(luma), col, 1.08);
+      float vig = 1.0 - smoothstep(0.18, 0.78, r2) * uVig;
+      col *= vig;
+      if (uTintAmt > 0.001) {
+        float edge = smoothstep(0.10, 0.54, r2) * uTintAmt;
+        col = mix(col, max(col, uTint * 1.15), clamp(edge, 0.0, 0.55));
+      }
+      gl_FragColor = vec4(max(col, 0.0), 1.0);
+    }
+  `
+};
+
+// HDR Post-Processing (EffectComposer + Selective HDR UnrealBloomPass + Cinematic GradePass + OutputPass)
+let composer = null, bloomPass = null, gradePass = null;
 try {
   const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 });
   composer = new EffectComposer(renderer, rt);
@@ -1466,9 +1527,24 @@ try {
   composer.addPass(new RenderPass(scene, camera));
   bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.34, 0.34, 1.02);
   composer.addPass(bloomPass);
+  gradePass = new ShaderPass(GradeShader);
+  composer.addPass(gradePass);
   composer.addPass(new OutputPass());
 } catch {
-  composer = null; bloomOn = false;
+  composer = null; bloomPass = null; gradePass = null; bloomOn = false;
+}
+
+function applyGraphicsQuality(q) {
+  if (!['low', 'med', 'high', 'ultra'].includes(q)) q = 'high';
+  gfxQual = q; lsSet('mtw_qual', q);
+  if ($('qualIn')) $('qualIn').value = q;
+  if ($('qualVal')) $('qualVal').textContent = QUAL_LABELS[q] || 'High';
+  dprCap = q === 'low' ? 1.0 : q === 'med' ? 1.25 : q === 'high' ? 1.5 : 2.0;
+  sun.castShadow = q !== 'low';
+  carHeadlight.castShadow = (q === 'high' || q === 'ultra');
+  if (bloomPass) bloomPass.enabled = bloomOn && (q === 'high' || q === 'ultra');
+  if (gradePass) gradePass.enabled = q !== 'low';
+  if (typeof resize === 'function') resize();
 }
 
 const envMaps = {};
@@ -1510,7 +1586,16 @@ const PART_COLORS = [new THREE.Color(0x69c944), new THREE.Color(0xf0c13e), new T
 const GOLD_COL = new THREE.Color(0xffd60a);
 const BULLET_COLS = [0xffd60a, 0xff8c00, 0x38bdf8, 0x52ff7a, 0xff5500, 0x67e8f9, 0xc084fc, 0xff3b30, 0x22d3ee, 0x4dff88, 0xff4df0, 0xff9f1c];
 
-let groundMesh = null, groundTex = null, grassMesh = null, grassMat = null, uTimeUniform = { value: 0 };
+let groundMesh = null, groundTex = null, grassMesh = null, grassMat = null, uTimeUniform = { value: 0 }, uPlayerPos = { value: new THREE.Vector3(64, 0, 48) };
+const baseFogCol = new THREE.Color(0xa8e4ff), fogTargetCol = new THREE.Color(0xa8e4ff);
+let baseFogNear = 64, baseFogFar = 188, baseWarmth = 0;
+const BIOME_FOG = [
+  { col: new THREE.Color(0xa8e4ff), mix: 0.0,  nearMul: 1.0,  farMul: 1.0,  warmth: 0.0 },  // Backyard
+  { col: new THREE.Color(0xf6c978), mix: 0.28, nearMul: 0.96, farMul: 0.98, warmth: 0.25 }, // Golden Fields
+  { col: new THREE.Color(0x7be0f4), mix: 0.34, nearMul: 0.88, farMul: 0.92, warmth: -0.35 },// Crystal Meadow
+  { col: new THREE.Color(0xb84327), mix: 0.48, nearMul: 0.72, farMul: 0.80, warmth: 0.65 }, // Ember Crater
+  { col: new THREE.Color(0xc58af9), mix: 0.36, nearMul: 0.90, farMul: 0.96, warmth: -0.15 } // Rainbow Wilds
+];
 let shownG = null, dirtyQueue = [], dirtyFlags = null;
 const regrowing = new Set();
 let fenceGroup = new THREE.Group(); scene.add(fenceGroup);
@@ -1690,7 +1775,8 @@ function setSkyMode(mode) {
   if (mode === 'sunset') {
     skyAtmo.domeMat.map = TEX.skySunset;
     scene.background.setHex(0xde7256);
-    scene.fog.color.setHex(0xf09d62); scene.fog.near = 56; scene.fog.far = 172;
+    baseFogCol.setHex(0xf09d62); baseFogNear = 56; baseFogFar = 172; baseWarmth = 0.55;
+    scene.fog.color.copy(baseFogCol); scene.fog.near = baseFogNear; scene.fog.far = baseFogFar;
     hemi.color.setHex(0xffb480); hemi.groundColor.setHex(0x4c342e); hemi.intensity = 1.05;
     sun.color.setHex(0xff9b42); sun.intensity = 2.75; sunOff = [36, 17, -18];
     scene.environmentIntensity = 0.88;
@@ -1706,7 +1792,8 @@ function setSkyMode(mode) {
   } else if (mode === 'night') {
     skyAtmo.domeMat.map = TEX.skyNight;
     scene.background.setHex(0x0b1530);
-    scene.fog.color.setHex(0x122244); scene.fog.near = 48; scene.fog.far = 158;
+    baseFogCol.setHex(0x122244); baseFogNear = 46; baseFogFar = 152; baseWarmth = -0.35;
+    scene.fog.color.copy(baseFogCol); scene.fog.near = baseFogNear; scene.fog.far = baseFogFar;
     hemi.color.setHex(0x5b86d6); hemi.groundColor.setHex(0x142622); hemi.intensity = 0.92;
     sun.color.setHex(0xa8ceff); sun.intensity = 1.45; sunOff = [-22, 32, -18];
     scene.environmentIntensity = 0.72;
@@ -1722,7 +1809,8 @@ function setSkyMode(mode) {
   } else {
     skyAtmo.domeMat.map = TEX.skyDay;
     scene.background.setHex(0x84d2ff);
-    scene.fog.color.setHex(0xa8e4ff); scene.fog.near = 64; scene.fog.far = 188;
+    baseFogCol.setHex(0xa8e4ff); baseFogNear = 64; baseFogFar = 188; baseWarmth = 0.05;
+    scene.fog.color.copy(baseFogCol); scene.fog.near = baseFogNear; scene.fog.far = baseFogFar;
     hemi.color.setHex(0xe8f7ff); hemi.groundColor.setHex(0x4b7032); hemi.intensity = 1.15;
     sun.color.setHex(0xfff4d4); sun.intensity = 2.45; sunOff = [20, 34, 16];
     scene.environmentIntensity = 0.78;
@@ -1806,7 +1894,17 @@ function buildGround() {
   }
   groundTex = new THREE.DataTexture(rgba, tw, th, THREE.RGBAFormat);
   groundTex.flipY = true; groundTex.colorSpace = THREE.SRGBColorSpace; groundTex.magFilter = THREE.LinearFilter; groundTex.minFilter = THREE.LinearMipmapLinearFilter; groundTex.generateMipmaps = true; groundTex.needsUpdate = true;
-  groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshLambertMaterial({ map: groundTex }));
+  groundMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(W, H),
+    new THREE.MeshStandardMaterial({
+      map: groundTex,
+      normalMap: PBR.terrain.normal,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughnessMap: PBR.terrain.rough,
+      roughness: 0.94,
+      metalness: 0.02
+    })
+  );
   groundMesh.rotation.x = -Math.PI / 2; groundMesh.position.set(W / 2, 0, H / 2); groundMesh.receiveShadow = true; scene.add(groundMesh);
 }
 function createGrassTuftGeometry() {
@@ -1815,9 +1913,10 @@ function createGrassTuftGeometry() {
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const push = (lx, ly, lz, sh) => { pos.push(lx * c - lz * s + ox, ly, lx * s + lz * c + oz); col.push(sh, sh, sh); };
     const hw = w * 0.5, mw = w * 0.32, mh = h * 0.55;
-    push(-hw, 0, 0, 0.55); push(hw, 0, 0, 0.55); push(mw, mh, lean * 0.45, 0.85);
-    push(-hw, 0, 0, 0.55); push(mw, mh, lean * 0.45, 0.85); push(-mw, mh, lean * 0.45, 0.85);
-    push(-mw, mh, lean * 0.45, 0.85); push(mw, mh, lean * 0.45, 0.85); push(0, h, lean, 1.0);
+    // Root-to-tip ambient occlusion + sunlit tip sheen
+    push(-hw, 0, 0, 0.46); push(hw, 0, 0, 0.46); push(mw, mh, lean * 0.45, 0.86);
+    push(-hw, 0, 0, 0.46); push(mw, mh, lean * 0.45, 0.86); push(-mw, mh, lean * 0.45, 0.86);
+    push(-mw, mh, lean * 0.45, 0.86); push(mw, mh, lean * 0.45, 0.86); push(0, h, lean, 1.12);
   };
   addBlade(-0.22, -0.14, 0.25, 0.82, 0.22, 0.16); addBlade(0.22, -0.12, -1.1, 0.76, 0.22, 0.15);
   addBlade(-0.12, 0.22, 2.05, 0.78, 0.22, 0.17); addBlade(0.18, 0.18, -2.55, 0.70, 0.21, 0.14);
@@ -1828,15 +1927,28 @@ function buildGrassField() {
   grassMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   grassMat.onBeforeCompile = shader => {
     shader.uniforms.uTime = uTimeUniform;
-    shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader;
+    shader.uniforms.uPlayerPos = uPlayerPos;
+    shader.vertexShader = 'uniform float uTime;\nuniform vec3 uPlayerPos;\n' + shader.vertexShader;
     shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       #ifdef USE_INSTANCING
         float wx = instanceMatrix[3][0]; float wz = instanceMatrix[3][2];
-        float sway = sin(uTime * 2.4 + wx * 0.65 + wz * 0.5) * 0.11 * position.y;
-        transformed.x += sway; transformed.z += sway * 0.5;
+        float sLen = length(vec2(instanceMatrix[0][0], instanceMatrix[0][2]));
+        if (sLen > 0.001) {
+          float sway = sin(uTime * 2.4 + wx * 0.65 + wz * 0.5) * 0.11 * position.y;
+          vec2 diff = vec2(wx, wz) - uPlayerPos.xz;
+          float dist = length(diff);
+          float push = smoothstep(2.4, 0.35, dist) * 0.54 * position.y;
+          vec2 pushDir = dist > 0.001 ? (diff / dist) : vec2(1.0, 0.0);
+          vec2 worldDisp = vec2(sway + pushDir.x * push, sway * 0.5 + pushDir.y * push);
+          vec2 axX = vec2(instanceMatrix[0][0], instanceMatrix[0][2]) / sLen;
+          vec2 axZ = vec2(instanceMatrix[2][0], instanceMatrix[2][2]) / sLen;
+          transformed.x += dot(worldDisp, axX);
+          transformed.z += dot(worldDisp, axZ);
+          transformed.y -= push * 0.28;
+        }
       #endif`);
   };
-  grassMat.customProgramCacheKey = () => 'grass-wind-v1';
+  grassMat.customProgramCacheKey = () => 'grass-wind-bend-v2';
   grassMesh = new THREE.InstancedMesh(createGrassTuftGeometry(), grassMat, W * H);
   grassMesh.frustumCulled = false; grassMesh.receiveShadow = true; scene.add(grassMesh); refreshAllGrass();
 }
@@ -2094,12 +2206,12 @@ function playVictoryCutscene() {
 initZoneGrid(); buildScenery(); buildHomestead(); rebuildFence(0); hideAllPools(); setSkyMode(skyPref === 'auto' ? 'day' : skyPref);
 
 function resize() {
-  dpr = Math.min(2, devicePixelRatio || 1); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  dpr = Math.min(dprCap, devicePixelRatio || 1); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   renderer.setPixelRatio(dpr); renderer.setSize(innerWidth, innerHeight, false);
   if (composer) { composer.setPixelRatio(dpr); composer.setSize(innerWidth, innerHeight); }
   fxCv.width = Math.round(innerWidth * dpr); fxCv.height = Math.round(innerHeight * dpr);
 }
-addEventListener('resize', resize); resize();
+addEventListener('resize', resize); applyGraphicsQuality(gfxQual);
 
 // ================= proximity & FPS look-at interaction =================
 function getNearestInteraction() {
@@ -2199,6 +2311,7 @@ function update(dt) {
   } else if (camMode === 0 && me.mounted) {
     // ---- FIRST-PERSON COCKPIT VEHICLE DRIVING (W/S throttle, A/D steer, Space drift, Shift Nitro!) ----
     const fwdIn = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
+    lastFwdIn = fwdIn;
     const strIn = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
     const drifting = !!keys.Space;
     const turnRate = (drifting ? 3.45 : 2.55) * (Math.abs(fwdIn) > 0.1 ? 1.0 : 0.85);
@@ -2489,18 +2602,29 @@ function update(dt) {
       cockpit.t1Grp.visible = cTier >= 1;
       cockpit.t2Grp.visible = cTier >= 2;
       cockpit.t3Grp.visible = cTier >= 3;
-      const spdFrac = clamp(mySpd / Math.max(1, st.speed * 1.45), 0.04, 1);
-      cockpit.spdGauge.fill.scale.z = spdFrac;
-      cockpit.spdGauge.fillMat.color.setHex(me.boost ? 0x22d3ee : 0x38bdf8).multiplyScalar(1.65);
-      const bagFrac = clamp(localBag / Math.max(1, st.cap), 0.04, 1);
-      cockpit.bagGauge.fill.scale.z = bagFrac;
-      cockpit.bagGauge.fillMat.color.setHex(bagFrac >= 0.99 ? 0xff4d4f : bagFrac > 0.7 ? 0xffb703 : 0x4ade80).multiplyScalar(1.6);
+      const spdFrac = clamp(mySpd / Math.max(1, st.speed * 1.45), 0.02, 1);
+      const bagFrac = clamp(localBag / Math.max(1, st.cap), 0.0, 1);
       const hpFrac = clamp((you.hp || 100) / Math.max(1, you.maxHp || 100), 0.04, 1);
-      cockpit.hpGauge.fill.scale.z = hpFrac;
-      cockpit.hpGauge.fillMat.color.setHex(hpFrac < 0.35 ? 0xef4444 : 0x22d3ee).multiplyScalar(1.6);
       const fevFrac = clamp((you.feverLeft > 0 ? you.feverLeft / 15 : (you.feverCharge || 0) / 100), 0.04, 1);
-      cockpit.feverGauge.fill.scale.z = fevFrac;
-      cockpit.feverGauge.fillMat.color.setHex(you.feverLeft > 0 ? 0xfacc15 : 0xf97316).multiplyScalar(you.feverLeft > 0 ? 2.1 : 1.5);
+      // Animate Wave 2 Glass-Covered Analog Dial Needles (2.262 rad = 0% bottom-left -> -2.262 rad = 100% redzone!)
+      rpmVis = lerp(rpmVis, clamp(0.14 + spdFrac * 0.64 + (me.boost ? 0.25 : 0) + (you.feverLeft > 0 ? 0.14 : 0) + Math.abs(lastFwdIn) * 0.10, 0.12, 1.0), Math.min(1, dt * 8));
+      cockpit.spdDial.needlePivot.rotation.z = 2.262 - spdFrac * 4.524;
+      cockpit.spdDial.needleMat.color.setHex(me.boost ? 0x22d3ee : 0x38bdf8).multiplyScalar(me.boost ? 2.2 : 1.85);
+      cockpit.rpmDial.needlePivot.rotation.z = 2.262 - rpmVis * 4.524;
+      cockpit.rpmDial.needleMat.color.setHex(you.feverLeft > 0 ? 0xfacc15 : rpmVis > 0.78 ? 0xef4444 : 0xf59e0b).multiplyScalar(1.9);
+      cockpit.bagDial.needlePivot.rotation.z = 2.262 - bagFrac * 4.524;
+      cockpit.bagDial.needleMat.color.setHex(bagFrac >= 0.99 ? 0xff4d4f : bagFrac > 0.7 ? 0xffb703 : 0x4ade80).multiplyScalar(1.85);
+      // Horizontal LED Shield & Fever Bars + Gear Shifter + Spinning V8 Blower Pulley & Nitro Flaps!
+      cockpit.hpGauge.fill.scale.x = hpFrac;
+      cockpit.hpGauge.fillMat.color.setHex(hpFrac < 0.35 ? 0xef4444 : 0x22d3ee).multiplyScalar(1.75);
+      cockpit.feverGauge.fill.scale.x = fevFrac;
+      cockpit.feverGauge.fillMat.color.setHex(you.feverLeft > 0 ? 0xfacc15 : 0xf97316).multiplyScalar(you.feverLeft > 0 ? 2.15 : 1.65);
+      if (cockpit.shifterPivot) {
+        const tgtShift = lastFwdIn > 0.1 ? -0.32 : lastFwdIn < -0.1 ? 0.32 : 0;
+        cockpit.shifterPivot.rotation.z = lerp(cockpit.shifterPivot.rotation.z, tgtShift, Math.min(1, dt * 12));
+      }
+      if (cockpit.blowerPulley) cockpit.blowerPulley.rotation.x += dt * (4.5 + spdFrac * 24 + (me.boost ? 22 : 0));
+      if (cockpit.blowerFlaps) cockpit.blowerFlaps.rotation.z = lerp(cockpit.blowerFlaps.rotation.z, me.boost ? 1.15 : 0.12 + spdFrac * 0.45, Math.min(1, dt * 10));
       // Aim fender cannon toward center screen look angle!
       const relYaw = clamp(wrapAngle(fpYaw - me.ma), -1.2, 1.2);
       cockpit.recoil = Math.max(0, (cockpit.recoil || 0) - dt * 6);
@@ -2519,11 +2643,44 @@ function update(dt) {
 
   sun.position.set(mx + sunOff[0], sunOff[1], mz + sunOff[2]); sun.target.position.set(mx, 0, mz); sun.target.updateMatrixWorld();
 
-  // Dynamic vehicle headlight pool in Sunset & Night
+  // Interactive bending grass position + real directional SpotLight headlights + Biome-Reactive Fog & Grading!
+  uPlayerPos.value.set(mx, 0, mz);
   if (skyMode !== 'day' && me.mounted) {
-    carHeadlight.position.set(mx + Math.cos(me.ma) * 3.8, 1.35, mz + Math.sin(me.ma) * 3.8);
-    carHeadlight.intensity = skyMode === 'night' ? 36 : 18;
+    const fx = Math.cos(me.ma), fz = Math.sin(me.ma);
+    carHeadlight.position.set(mx + fx * 0.95, 1.38, mz + fz * 0.95);
+    carHeadlight.target.position.set(mx + fx * 13.5, 0.1, mz + fz * 13.5);
+    carHeadlight.target.updateMatrixWorld();
+    carHeadlight.intensity = skyMode === 'night' ? 84 : 36;
   } else carHeadlight.intensity = 0;
+
+  // Smooth biome-reactive atmospheric fog & color grading
+  const curBiome = BIOME_FOG[pointZone(me.x, me.y)] || BIOME_FOG[0];
+  fogTargetCol.copy(baseFogCol).lerp(curBiome.col, skyMode === 'night' ? curBiome.mix * 0.45 : curBiome.mix);
+  scene.fog.color.lerp(fogTargetCol, Math.min(1, dt * 2.4));
+  scene.fog.near = lerp(scene.fog.near, baseFogNear * curBiome.nearMul, Math.min(1, dt * 2.4));
+  scene.fog.far = lerp(scene.fog.far, baseFogFar * curBiome.farMul, Math.min(1, dt * 2.4));
+
+  damageFlash = Math.max(0, damageFlash - dt * 2.4);
+  if (gradePass && gradePass.enabled) {
+    const u = gradePass.uniforms;
+    const hpLow = !activeStation && (you.hp || 100) / Math.max(1, you.maxHp || 100) < 0.35;
+    const inFever = (you.feverLeft || 0) > 0;
+    u.uVig.value = lerp(u.uVig.value, 0.22 + adsBlend * 0.26 + (me.boost ? 0.08 : 0) + damageFlash * 0.22, Math.min(1, dt * 10));
+    u.uChroma.value = lerp(u.uChroma.value, (me.boost ? 0.0038 : 0) + damageFlash * 0.0065 + camShake * 0.007, Math.min(1, dt * 12));
+    u.uWarmth.value = lerp(u.uWarmth.value, baseWarmth + curBiome.warmth * 0.65, Math.min(1, dt * 2.5));
+    if (damageFlash > 0.04 || hpLow) {
+      u.uTint.value.set(0.95, 0.12, 0.08);
+      u.uTintAmt.value = Math.max(damageFlash * 0.85, hpLow ? (0.28 + Math.sin(T * 6) * 0.12) : 0);
+    } else if (inFever) {
+      u.uTint.value.set(1.0, 0.72, 0.1);
+      u.uTintAmt.value = 0.26 + Math.sin(T * 7) * 0.06;
+    } else if (me.boost) {
+      u.uTint.value.set(0.15, 0.82, 1.0);
+      u.uTintAmt.value = 0.24;
+    } else {
+      u.uTintAmt.value = lerp(u.uTintAmt.value, 0, Math.min(1, dt * 6));
+    }
+  }
 
   // Adaptive BGM combat tension + continuous engine audio
   let nearEnemyD = 999;
@@ -2954,7 +3111,7 @@ function animate() {
     camera.lookAt(W / 2, 1.5, H / 2); sun.position.set(W / 2 + sunOff[0], sunOff[1], H / 2 + sunOff[2]); sun.target.position.set(W / 2, 0, H / 2); sun.target.updateMatrixWorld();
   }
   tickGrass(); tickBullets(dt); tickParticles(dt); tickShockwaves(dt);
-  if (composer && bloomOn) composer.render(); else renderer.render(scene, camera);
+  if (composer && ((bloomPass && bloomPass.enabled) || (gradePass && gradePass.enabled))) composer.render(); else renderer.render(scene, camera);
   renderFX();
 }
 renderer.setAnimationLoop(animate);
