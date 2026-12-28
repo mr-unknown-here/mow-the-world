@@ -231,8 +231,8 @@ export function createHeroCockpit3D(color) {
   const gunPivot = new THREE.Group();
   const gunSlot = new THREE.Group();
   gunPivot.add(gunSlot);
-  const cockFlashMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe066).multiplyScalar(2.0), transparent: true, opacity: 0.95, toneMapped: false });
-  const cockFlash = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), cockFlashMat);
+  const cockFlashMat = new THREE.MeshBasicMaterial({ color: 0xf5c84c, transparent: true, opacity: 0.85 });
+  const cockFlash = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 0), cockFlashMat);
   cockFlash.position.set(0.75, 0.05, 0); cockFlash.visible = false;
   gunPivot.add(cockFlash);
   gunMount.add(gunPivot);

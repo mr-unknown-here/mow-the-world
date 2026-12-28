@@ -688,9 +688,9 @@ export function createHeroHands3D(color) {
   const gunMeshSlot = new THREE.Group();
   gunHolder.add(gunMeshSlot);
 
-  // Crisp 3D Starburst Muzzle Flash positioned dynamically per weapon barrel!
-  const fpFlashMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe066).multiplyScalar(2.0), transparent: true, opacity: 0.95, toneMapped: false });
-  const fpFlash = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), fpFlashMat);
+  // Crisp compact 3D Starburst Muzzle Flash positioned dynamically per weapon barrel (non-blinding!)
+  const fpFlashMat = new THREE.MeshBasicMaterial({ color: 0xf5c84c, transparent: true, opacity: 0.85 });
+  const fpFlash = new THREE.Mesh(new THREE.OctahedronGeometry(0.058, 0), fpFlashMat);
   fpFlash.scale.set(1.8, 0.9, 0.9);
   fpFlash.visible = false;
   gunHolder.add(fpFlash);

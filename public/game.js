@@ -1467,23 +1467,23 @@ function tryFireWeapon() {
   const aimAng = Math.atan2(target.tz - oz, target.tx - ox);
   if (camMode !== 0 && !me.mounted && (me.riding || Math.hypot(me.vx, me.vy) < 18)) me.a = aimAng;
 
-  // Muzzle flash (3D FP barrel flash OR cockpit fender flash — hide giant 3rd-person world orb in FPS!)
-  const cols = { pistol: 0xffe066, shotgun: 0xff9f1c, rifle: 0x38bdf8, plasma: 0x52ff7a, flamer: 0xff5500, cryo: 0x67e8f9, railgun: 0xc084fc, rocket: 0xff3b30 };
-  const fHex = cols[you.gun] || 0xffe066;
+  // Muzzle flash (crisp compact spark — no blinding screen blow-out!)
+  const cols = { pistol: 0xf5c84c, shotgun: 0xf97316, rifle: 0x38bdf8, plasma: 0x4ade80, flamer: 0xff6b24, cryo: 0x67e8f9, railgun: 0xc084fc, rocket: 0xef4444 };
+  const fHex = cols[you.gun] || 0xf5c84c;
   if (camMode === 0 && !me.mounted && fpHands) {
-    fpHands.fpFlashMat.color.setHex(fHex).multiplyScalar(2.0);
+    fpHands.fpFlashMat.color.setHex(fHex).multiplyScalar(1.15);
     fpHands.fpFlash.visible = true;
     fpHands.fpFlash.rotation.set(Math.random() * 6, Math.random() * 6, 0);
-    fpHands.flashT = 0.055;
+    fpHands.flashT = 0.04;
     muzzleLight.color.setHex(fHex); muzzleLight.position.set(ox + Math.cos(aimAng) * 0.9, oy, oz + Math.sin(aimAng) * 0.9);
-    muzzleLight.intensity = 22; muzzleFlashMesh.visible = false; muzzleFlashT = 0.06;
+    muzzleLight.intensity = 8; muzzleFlashMesh.visible = false; muzzleFlashT = 0.045;
   } else if (camMode === 0 && me.mounted && cockpit) {
-    cockpit.cockFlashMat.color.setHex(fHex).multiplyScalar(2.0);
+    cockpit.cockFlashMat.color.setHex(fHex).multiplyScalar(1.15);
     cockpit.cockFlash.visible = true;
     cockpit.cockFlash.rotation.set(Math.random() * 6, Math.random() * 6, 0);
-    cockpit.flashT = 0.06; cockpit.recoil = 1.0;
+    cockpit.flashT = 0.042; cockpit.recoil = 1.0;
     muzzleLight.color.setHex(fHex); muzzleLight.position.set(ox + Math.cos(aimAng) * 1.4, oy, oz + Math.sin(aimAng) * 1.4);
-    muzzleLight.intensity = 24; muzzleFlashMesh.visible = false; muzzleFlashT = 0.06;
+    muzzleLight.intensity = 9; muzzleFlashMesh.visible = false; muzzleFlashT = 0.045;
   } else {
     triggerMuzzleFlash(ox + Math.cos(aimAng) * 1.1, oy, oz + Math.sin(aimAng) * 1.1, you.gun);
   }
@@ -1621,12 +1621,12 @@ let muzzleFlashT = 0;
 
 function triggerMuzzleFlash(wx, wy, wz, gun) {
   const cols = { pistol: 0xffe066, shotgun: 0xff9f1c, rifle: 0x38bdf8, plasma: 0x52ff7a, flamer: 0xff5500, cryo: 0x67e8f9, railgun: 0xc084fc, rocket: 0xff3b30 };
-  const hex = cols[gun] || 0xffe066;
-  muzzleLight.color.setHex(hex); muzzleMat.color.setHex(hex).multiplyScalar(1.85);
+  const hex = cols[gun] || 0xf5c84c;
+  muzzleLight.color.setHex(hex); muzzleMat.color.setHex(hex).multiplyScalar(1.18);
   muzzleLight.position.set(wx, wy, wz); muzzleFlashMesh.position.set(wx, wy, wz);
   muzzleFlashMesh.rotation.set(Math.random() * 6, Math.random() * 6, 0);
-  muzzleFlashMesh.scale.setScalar((gun === 'plasma' || gun === 'rocket' || gun === 'railgun') ? 1.65 : (gun === 'shotgun' || gun === 'flamer') ? 1.38 : 0.95);
-  muzzleFlashMesh.visible = true; muzzleLight.intensity = 28; muzzleFlashT = 0.085;
+  muzzleFlashMesh.scale.setScalar((gun === 'plasma' || gun === 'rocket' || gun === 'railgun') ? 1.15 : (gun === 'shotgun' || gun === 'flamer') ? 0.95 : 0.72);
+  muzzleFlashMesh.visible = true; muzzleLight.intensity = 10; muzzleFlashT = 0.055;
 }
 
 const tmpDummy = new THREE.Object3D(), tmpColor = new THREE.Color(), tmpVec = new THREE.Vector3(), tmpFwd = new THREE.Vector3(), tmpRight = new THREE.Vector3();
@@ -1643,7 +1643,7 @@ const ZONE_GRASS = [
 ];
 const PART_COLORS = [new THREE.Color(0x69c944), new THREE.Color(0xf0c13e), new THREE.Color(0x52d6eb), new THREE.Color(0xff6b2b), new THREE.Color(0xd966ff)];
 const GOLD_COL = new THREE.Color(0xffd60a);
-const BULLET_COLS = [0xffd60a, 0xff8c00, 0x38bdf8, 0x52ff7a, 0xff5500, 0x67e8f9, 0xc084fc, 0xff3b30, 0x22d3ee, 0x4dff88, 0xff4df0, 0xff9f1c];
+const BULLET_COLS = [0xe8b948, 0xea7b24, 0x38bdf8, 0x4ade80, 0xf97316, 0x67e8f9, 0xc084fc, 0xef4444, 0x22d3ee, 0x4ade80, 0xe879f9, 0xf59e0b];
 
 let groundMesh = null, groundTex = null, grassMesh = null, grassMat = null, uTimeUniform = { value: 0 }, uPlayerPos = { value: new THREE.Vector3(64, 0, 48) };
 const baseFogCol = new THREE.Color(0xa8e4ff), fogTargetCol = new THREE.Color(0xa8e4ff);
@@ -2135,12 +2135,26 @@ function ensureMyActors() {
   bagArrow = new THREE.Mesh(aGeo, new THREE.MeshStandardMaterial({ color: 0xffd60a, emissive: 0xff9f1c, emissiveIntensity: 0.55 })); bagArrow.visible = false; scene.add(bagArrow);
 }
 
-// ---- 3D bullets, shockwaves & particles pools ----
+// ---- 3D bullets (sleek velocity-aligned tracer bolts — clean tone-mapped colors, zero blinding bloom!) ----
 const MAX_BULLETS = 220;
-const bulletMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.18, 8, 6), new THREE.MeshBasicMaterial({ toneMapped: false }), MAX_BULLETS);
+const bulletGeo = new THREE.CapsuleGeometry(0.036, 0.36, 4, 8);
+bulletGeo.rotateX(Math.PI / 2); // align capsule length along local +Z for lookAt()!
+const bulletMesh = new THREE.InstancedMesh(bulletGeo, new THREE.MeshBasicMaterial(), MAX_BULLETS);
 bulletMesh.frustumCulled = false; scene.add(bulletMesh);
 const bullets = Array.from({ length: MAX_BULLETS }, () => ({ active: false, x: 0, y: -10, z: 0, vx: 0, vy: 0, vz: 0, life: 0, gunIdx: 0 }));
 let bCursor = 0;
+
+// Per-weapon projectile silhouette: [widthScale, lengthScale, brightness] (keeps physical rounds crisp & non-blooming!)
+const BULLET_SHAPE = [
+  [0.85, 1.05, 0.88], // 0: Pistol (sleek warm brass tracer dart)
+  [0.72, 0.56, 0.90], // 1: Shotgun (compact copper buckshot pellets)
+  [0.82, 1.65, 1.02], // 2: Pulse Rifle (razor-slim cyan laser bolt)
+  [2.50, 0.82, 1.08], // 3: Plasma Cannon (vibrant green plasma slug)
+  [1.65, 0.72, 1.00], // 4: Flamethrower (fiery amber flame dart)
+  [0.98, 1.42, 1.02], // 5: Cryo Freeze Ray (crisp ice shard)
+  [0.88, 2.55, 1.10], // 6: Hyper Railgun (long supersonic violet spike)
+  [1.70, 1.45, 0.92], // 7: Swarm Rocket (solid crimson missile)
+];
 
 function spawnBulletFX(gunIdx, ox, oy, oz, vx, vy, vz) {
   const b = bullets[bCursor]; bCursor = (bCursor + 1) % MAX_BULLETS;
@@ -2152,11 +2166,15 @@ function tickBullets(dt) {
     const b = bullets[i]; if (!b.active) continue;
     dirty = true; b.life -= dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
     if (b.life <= 0 || b.y < -0.5) { b.active = false; tmpDummy.position.set(0, -10, 0); tmpDummy.scale.set(0, 0, 0); tmpDummy.updateMatrix(); bulletMesh.setMatrixAt(i, tmpDummy.matrix); continue; }
-    const sc = (b.gunIdx === 3 || b.gunIdx === 7) ? 2.15 : (b.gunIdx === 6 || b.gunIdx >= 10) ? 1.65 : b.gunIdx === 4 ? 1.45 : 0.95;
-    // Prevent close-to-lens bullet orbs from clipping the FPS player's camera nose!
+    const [sw, sl, br] = BULLET_SHAPE[b.gunIdx] || [1.15, 1.20, 1.02];
     const nearEye = camMode === 0 && camera.position.distanceToSquared(tmpVec.set(b.x, b.y, b.z)) < 0.72;
-    tmpDummy.position.set(b.x, b.y, b.z); tmpDummy.scale.setScalar(nearEye ? 0 : sc); tmpDummy.updateMatrix(); bulletMesh.setMatrixAt(i, tmpDummy.matrix);
-    bulletMesh.setColorAt(i, tmpColor.setHex(BULLET_COLS[b.gunIdx] || 0xffd60a).multiplyScalar(1.65));
+    tmpDummy.position.set(b.x, b.y, b.z);
+    tmpDummy.lookAt(b.x + b.vx, b.y + b.vy, b.z + b.vz);
+    if (nearEye) tmpDummy.scale.set(0, 0, 0);
+    else tmpDummy.scale.set(sw, sw, sl);
+    tmpDummy.updateMatrix();
+    bulletMesh.setMatrixAt(i, tmpDummy.matrix);
+    bulletMesh.setColorAt(i, tmpColor.setHex(BULLET_COLS[b.gunIdx] || 0xe8b948).multiplyScalar(br));
   }
   if (dirty) { bulletMesh.instanceMatrix.needsUpdate = true; if (bulletMesh.instanceColor) bulletMesh.instanceColor.needsUpdate = true; }
 }
@@ -3200,9 +3218,9 @@ function animate() {
   }
   if (muzzleFlashT > 0) {
     muzzleFlashT = Math.max(0, muzzleFlashT - dt);
-    const f = muzzleFlashT / 0.085;
-    muzzleLight.intensity = 28 * f;
-    muzzleFlashMesh.scale.multiplyScalar(0.86);
+    const f = muzzleFlashT / 0.055;
+    muzzleLight.intensity = 9 * f;
+    muzzleFlashMesh.scale.multiplyScalar(0.84);
     if (muzzleFlashT <= 0) { muzzleFlashMesh.visible = false; muzzleLight.intensity = 0; }
   }
 
